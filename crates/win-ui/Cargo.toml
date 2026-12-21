@@ -1,0 +1,40 @@
+[package]
+name = "win-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mcp-core = { path = "../mcp-core" }
+tokio.workspace = true
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+base64.workspace = true
+image.workspace = true
+xcap.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+uiautomation.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Foundation_Collections",
+    "Security_Cryptography",
+] }
+
+[dev-dependencies]
+tempfile = "3"

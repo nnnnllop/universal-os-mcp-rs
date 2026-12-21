@@ -1,0 +1,30 @@
+/target/
+**/*.rs.bk
+*.pdb
+*.exe
+*.msi
+
+# Local secrets & runtime configuration (%LOCALAPPDATA%\UniversalOSMCP)
+auth_token.txt
+public_url.txt
+config.json
+quick_tunnel.yml
+tunnel_token.txt
+config.yml
+*.pem
+state.sqlite3
+state.sqlite3-*
+.env
+
+# Logs & captures
+logs/
+captures/
+*.log
+*.png
+!crates/app-gui/icons/*.png
+*.jpg
+*.bak
+
+# OS junk
+.DS_Store
+Thumbs.db

@@ -1,0 +1,39 @@
+[package]
+name = "app-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "universal-os-mcp"
+path = "src/main.rs"
+
+[features]
+default = ["browser"]
+browser = ["browser-cdp/browser"]
+
+[dependencies]
+mcp-core = { path = "../mcp-core" }
+win-sys = { path = "../win-sys" }
+win-ui = { path = "../win-ui" }
+browser-cdp = { path = "../browser-cdp", default-features = false }
+tunnel-mgr = { path = "../tunnel-mgr" }
+
+tokio.workspace = true
+tokio-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
+reqwest.workspace = true
+
+tauri = { version = "2.13", features = ["custom-protocol", "tray-icon", "image-png", "image-ico"] }
+tauri-plugin-single-instance = "2.5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_System_Console", "Win32_Foundation"] }
+
+[build-dependencies]
+tauri-build = "2.8"

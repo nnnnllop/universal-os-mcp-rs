@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Check browser-cdp without browser feature
+        run: cargo check -p browser-cdp --no-default-features
+
+      - name: Run workspace tests (excluding live browser)
+        run: cargo test --workspace --exclude browser-cdp
+
+      - name: Build release single binary
+        run: cargo build --release -p app-gui
+
+      - name: Upload universal-os-mcp.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-os-mcp-windows-x64
+          path: target/release/universal-os-mcp.exe

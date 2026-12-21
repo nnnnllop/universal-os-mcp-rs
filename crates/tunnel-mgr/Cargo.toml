@@ -1,0 +1,23 @@
+[package]
+name = "tunnel-mgr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mcp-core = { path = "../mcp-core" }
+win-sys = { path = "../win-sys" }
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+base64.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
