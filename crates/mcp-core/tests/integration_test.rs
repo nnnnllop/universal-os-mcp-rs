@@ -111,7 +111,7 @@ async fn http_auth_vision_dual_transport_and_audit() {
         .expect("health json");
     assert_eq!(health["ok"], true);
     assert_eq!(health["auth_enabled"], true);
-    assert_eq!(health["version"], "3.0.0");
+    assert_eq!(health["version"], "3.1.0");
 
     // 2. /_vision/{token} works without MCP Bearer header
     let vresp = client
@@ -205,7 +205,7 @@ async fn http_auth_vision_dual_transport_and_audit() {
     assert_eq!(ping_resp.status().as_u16(), 200);
     let ping_text = ping_resp.text().await.expect("ping text");
     assert!(
-        ping_text.contains("3.0.0"),
+        ping_text.contains("3.1.0"),
         "ping output missing version: {ping_text}"
     );
 
@@ -482,6 +482,46 @@ async fn mcp_host_guard_allows_trycloudflare_and_blocks_evil_host() {
 
     shutdown.cancel();
     let _ = srv_task.await;
+}
+
+#[tokio::test]
+async fn read_only_mode_filters_and_blocks_mutating_tools() {
+    let td = tempfile::tempdir().expect("tempdir");
+    let cfg = AppConfig {
+        read_only_mode: true,
+        ..Default::default()
+    };
+    let (ctx, handler) = make_test_server(td.path(), Some(cfg));
+
+    let full_count = {
+        let mut reg_flags = ctx.config_snapshot().enabled_groups;
+        reg_flags.core_files = true;
+        handler.registry.list_enabled(&reg_flags).len()
+    };
+    let ro_count = handler.enabled_tool_count();
+    assert!(
+        ro_count > 0 && ro_count < full_count,
+        "ro={ro_count}, full={full_count}"
+    );
+
+    let write_entry = handler
+        .registry
+        .get("write_file")
+        .expect("write_file exists");
+    assert!(!mcp_core::registry::ToolRegistry::is_read_only_tool(
+        write_entry
+    ));
+    let http_entry = handler
+        .registry
+        .get("http_request")
+        .expect("http_request exists");
+    assert!(!mcp_core::registry::ToolRegistry::is_read_only_tool(
+        http_entry
+    ));
+    let read_entry = handler.registry.get("read_file").expect("read_file exists");
+    assert!(mcp_core::registry::ToolRegistry::is_read_only_tool(
+        read_entry
+    ));
 }
 
 #[test]

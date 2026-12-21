@@ -6,9 +6,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mcp_core::config::AppPaths;
 use serde_json::Value;
 use tunnel_mgr::{
-    DEFAULT_LOG_RING_CAP, LogRingBuffer, TunnelLogEntry, TunnelStatus, TunnelSupervisor,
-    build_client_configs, build_tunnel_config, decode_tunnel_token, extract_quick_tunnel_url,
-    find_cloudflared, write_quick_tunnel_config,
+    DEFAULT_LOG_RING_CAP, LineAction, LogRingBuffer, TunnelLineState, TunnelLogEntry, TunnelStatus,
+    TunnelSupervisor, build_client_configs, build_tunnel_config, decode_tunnel_token,
+    extract_quick_tunnel_url, find_cloudflared, process_cf_line, write_quick_tunnel_config,
 };
 use win_sys::JobObjectGuard;
 
@@ -194,6 +194,61 @@ fn quick_tunnel_config_is_isolated_and_supports_region() {
     assert!(yaml_auto.contains("no-autoupdate: true"));
     assert!(!yaml_auto.contains("region:"));
     assert!(!yaml_auto.contains("ingress:"));
+}
+
+#[test]
+fn tunnel_line_state_waits_for_edge_and_falls_back_to_us() {
+    let mut st = TunnelLineState::default();
+    let act1 = process_cf_line(
+        &mut st,
+        "INF | https://sample-edge-check.trycloudflare.com |",
+        false,
+        None,
+        true,
+    );
+    assert_eq!(
+        act1,
+        LineAction::UrlDiscovered("https://sample-edge-check.trycloudflare.com".to_string())
+    );
+    assert!(!st.running_announced);
+
+    // 7844 error in auto mode triggers immediate fallback to region=us.
+    let act_fb = process_cf_line(
+        &mut st,
+        "ERR Unable to establish connection dial tcp 127.0.0.1:7844: connectex refused",
+        false,
+        None,
+        true,
+    );
+    assert_eq!(act_fb, LineAction::FallbackToUs);
+
+    // Once Registered tunnel connection arrives, transition to EdgeReady with the discovered URL.
+    let act_ready = process_cf_line(
+        &mut st,
+        "INF Registered tunnel connection connIndex=0 protocol=http2",
+        false,
+        None,
+        false,
+    );
+    assert_eq!(
+        act_ready,
+        LineAction::EdgeReady {
+            url: "https://sample-edge-check.trycloudflare.com".to_string()
+        }
+    );
+    assert!(st.running_announced);
+
+    // Subsequent registered connection lines should not re-announce.
+    assert_eq!(
+        process_cf_line(
+            &mut st,
+            "INF Registered tunnel connection connIndex=1 protocol=http2",
+            false,
+            None,
+            false,
+        ),
+        LineAction::None
+    );
 }
 
 #[tokio::test]

@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Universal OS MCP v3.0.0 — single Windows executable supporting:
+//! Universal OS MCP v3.1.0 — single Windows executable supporting:
 //! - Default GUI mode (Tauri v2 + system tray + single-instance guard)
 //! - `--stdio` (parallel MCP stdio instances allowed; pure JSON-RPC on stdout)
 //! - `--headless` (parent console attached on Windows; Ctrl+C clean shutdown)
 
+mod autostart;
 mod cli;
 mod gui;
 mod runtime;

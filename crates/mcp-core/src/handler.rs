@@ -29,7 +29,9 @@ impl UniversalMcpHandler {
 
     pub fn enabled_tool_count(&self) -> usize {
         let cfg = self.ctx.config_snapshot();
-        self.registry.list_enabled(&cfg.enabled_groups).len()
+        self.registry
+            .list_enabled_filtered(&cfg.enabled_groups, cfg.read_only_mode)
+            .len()
     }
 }
 
@@ -64,14 +66,18 @@ impl ServerHandler for UniversalMcpHandler {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let cfg = self.ctx.config_snapshot();
-        let tools = self.registry.list_enabled(&cfg.enabled_groups);
+        let tools = self
+            .registry
+            .list_enabled_filtered(&cfg.enabled_groups, cfg.read_only_mode);
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
         let cfg = self.ctx.config_snapshot();
         let entry = self.registry.get(name)?;
-        if entry.group.is_enabled(&cfg.enabled_groups) {
+        if entry.group.is_enabled(&cfg.enabled_groups)
+            && (!cfg.read_only_mode || ToolRegistry::is_read_only_tool(entry))
+        {
             Some(entry.tool.clone())
         } else {
             None
@@ -103,6 +109,16 @@ impl ServerHandler for UniversalMcpHandler {
             let msg = format!(
                 "Tool '{name}' belongs to group '{}' which is disabled in configuration.",
                 group.as_str()
+            );
+            let _ = self
+                .ctx
+                .db
+                .record_audit(&name, group.as_str(), 0, false, &msg);
+            return Ok(CallToolResult::error(vec![ContentBlock::text(msg)]).into());
+        }
+        if cfg.read_only_mode && !ToolRegistry::is_read_only_tool(entry) {
+            let msg = format!(
+                "Tool '{name}' is blocked because Read-Only mode is enabled in configuration."
             );
             let _ = self
                 .ctx

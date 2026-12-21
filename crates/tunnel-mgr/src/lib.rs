@@ -18,8 +18,9 @@ pub use config_gen::{
     clean_hostname, decode_tunnel_token, extract_quick_tunnel_url,
 };
 pub use supervisor::{
-    DEFAULT_LOG_RING_CAP, LogRingBuffer, TunnelEvent, TunnelLaunchConfig, TunnelLogEntry,
-    TunnelStatus, TunnelSupervisor, write_quick_tunnel_config,
+    DEFAULT_LOG_RING_CAP, LineAction, LogRingBuffer, TunnelEvent, TunnelLaunchConfig,
+    TunnelLineState, TunnelLogEntry, TunnelStatus, TunnelSupervisor, process_cf_line,
+    write_quick_tunnel_config,
 };
 pub use wizard::{SetupResult, setup_custom_domain_tunnel};
 

@@ -330,6 +330,42 @@ h2 {
   margin-top: 1px;
 }
 
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(88, 166, 255, 0.45);
+  background: rgba(88, 166, 255, 0.12);
+  font-size: 12.5px;
+  max-width: 1180px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.wrap-gap {
+  flex-wrap: wrap;
+}
+
+.filter-input {
+  width: 180px !important;
+  padding: 4px 9px !important;
+  font-size: 12px !important;
+}
+
+.filter-select {
+  width: 135px !important;
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+}
+
+.small-label {
+  font-size: 12px;
+}
+
 .status-banner {
   display: flex;
   align-items: center;

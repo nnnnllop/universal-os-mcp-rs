@@ -276,6 +276,9 @@ impl TunnelSupervisor {
         let shared = Arc::clone(&self.shared);
         let cancel_task = cancel.clone();
         let auto_restart = cfg.auto_restart;
+        let is_custom = mode == "custom";
+        let initial_region = cfg.region.clone();
+        let initial_args = args;
 
         shared.set_status(TunnelStatus::Starting);
         shared.push_log(
@@ -287,9 +290,10 @@ impl TunnelSupervisor {
             run_supervisor_loop(
                 shared,
                 cf_exe,
-                args,
-                mode == "custom",
+                initial_args,
+                is_custom,
                 expected_custom_url,
+                initial_region,
                 auto_restart,
                 cancel_task,
             )
@@ -404,12 +408,88 @@ fn build_cloudflared_args(
     }
 }
 
+/// Per-line state machine used by the supervisor (unit-testable without spawning `cloudflared`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TunnelLineState {
+    pub pending_url: Option<String>,
+    pub edge_connected: bool,
+    pub running_announced: bool,
+    pub fallback_to_us_triggered: bool,
+    pub last_error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineAction {
+    None,
+    UrlDiscovered(String),
+    EdgeReady { url: String },
+    FallbackToUs,
+}
+
+/// Process one `cloudflared` output line and return any lifecycle action to perform.
+pub fn process_cf_line(
+    state: &mut TunnelLineState,
+    line: &str,
+    is_custom: bool,
+    expected_custom_url: Option<&str>,
+    auto_region_active: bool,
+) -> LineAction {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("err ") || lower.contains("error") || lower.contains("failed") {
+        state.last_error = line.chars().take(240).collect();
+    }
+
+    if !state.edge_connected
+        && !is_custom
+        && auto_region_active
+        && !state.fallback_to_us_triggered
+        && (lower.contains("127.0.0.1:7844")
+            || lower.contains("allow outbound")
+            || lower.contains("port 7844"))
+    {
+        state.fallback_to_us_triggered = true;
+        return LineAction::FallbackToUs;
+    }
+
+    let mut discovered_now = None;
+    if !is_custom
+        && state.pending_url.is_none()
+        && let Some(url) = extract_quick_tunnel_url(line)
+    {
+        state.pending_url = Some(url.clone());
+        discovered_now = Some(url);
+    }
+
+    if lower.contains("registered tunnel connection") {
+        state.edge_connected = true;
+    }
+
+    if !state.running_announced && state.edge_connected {
+        let ready_url = if is_custom {
+            expected_custom_url.map(ToString::to_string)
+        } else {
+            state.pending_url.clone()
+        };
+        if let Some(url) = ready_url {
+            state.running_announced = true;
+            return LineAction::EdgeReady { url };
+        }
+    }
+
+    if let Some(url) = discovered_now {
+        return LineAction::UrlDiscovered(url);
+    }
+    LineAction::None
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run_supervisor_loop(
     shared: Arc<SharedState>,
     cf_exe: PathBuf,
-    args: Vec<String>,
+    mut args: Vec<String>,
     is_custom: bool,
     expected_custom_url: Option<String>,
+    mut current_region: String,
     auto_restart: bool,
     cancel: CancellationToken,
 ) {
@@ -478,8 +558,8 @@ async fn run_supervisor_loop(
             .map(|s| spawn_line_reader(s, line_tx.clone()));
         drop(line_tx);
 
-        let mut url_announced = false;
-        let mut last_error = String::new();
+        let mut line_state = TunnelLineState::default();
+        let mut restart_immediately_for_us = false;
 
         let exit_status = loop {
             tokio::select! {
@@ -496,14 +576,23 @@ async fn run_supervisor_loop(
                 }
                 maybe_line = line_rx.recv() => {
                     if let Some(line) = maybe_line {
-                        handle_cf_line(
+                        let action = handle_cf_line(
                             &shared,
                             &line,
                             is_custom,
                             expected_custom_url.as_deref(),
-                            &mut url_announced,
-                            &mut last_error,
+                            current_region.trim().is_empty(),
+                            &mut line_state,
                         );
+                        if matches!(action, LineAction::FallbackToUs) {
+                            restart_immediately_for_us = true;
+                            shared.push_log(
+                                "supervisor",
+                                "Auto region blocked on port 7844; switching Quick Tunnel to region=us...",
+                            );
+                            let _ = child.kill().await;
+                            break child.wait().await;
+                        }
                     } else {
                         break child.wait().await;
                     }
@@ -525,14 +614,36 @@ async fn run_supervisor_loop(
             break;
         }
 
+        if restart_immediately_for_us {
+            current_region = "us".to_string();
+            match write_quick_tunnel_config(&shared.paths, &current_region) {
+                Ok(quick_cfg) => {
+                    let path_str = quick_cfg.to_string_lossy().into_owned();
+                    if let Some(pos) = args.iter().position(|a| a == "--config")
+                        && let Some(slot) = args.get_mut(pos + 1)
+                    {
+                        *slot = path_str;
+                    }
+                    shared.set_status(TunnelStatus::Starting);
+                    continue;
+                }
+                Err(err) => {
+                    shared.push_log(
+                        "supervisor",
+                        format!("Failed to write quick_tunnel.yml for region=us fallback: {err}"),
+                    );
+                }
+            }
+        }
+
         let exit_desc = match exit_status {
             Ok(s) => format!("cloudflared exited with status {s}"),
             Err(e) => format!("cloudflared wait error: {e}"),
         };
-        let reason = if last_error.is_empty() {
+        let reason = if line_state.last_error.is_empty() {
             exit_desc.clone()
         } else {
-            format!("{exit_desc} ({last_error})")
+            format!("{exit_desc} ({})", line_state.last_error)
         };
         shared.push_log("supervisor", &reason);
 
@@ -586,34 +697,35 @@ fn handle_cf_line(
     line: &str,
     is_custom: bool,
     expected_custom_url: Option<&str>,
-    url_announced: &mut bool,
-    last_error: &mut String,
-) {
+    auto_region_active: bool,
+    state: &mut TunnelLineState,
+) -> LineAction {
     shared.push_log("cloudflared", line);
 
-    let lower = line.to_ascii_lowercase();
-    if lower.contains("err ") || lower.contains("error") || lower.contains("failed") {
-        let truncated: String = line.chars().take(240).collect();
-        *last_error = truncated;
-    }
-
-    if !*url_announced {
-        if is_custom {
-            if lower.contains("registered tunnel connection")
-                && let Some(url) = expected_custom_url
-            {
-                *url_announced = true;
-                shared.write_public_url(url);
-                shared.set_status(TunnelStatus::Running {
-                    url: url.to_string(),
-                });
-            }
-        } else if let Some(url) = extract_quick_tunnel_url(line) {
-            *url_announced = true;
-            shared.write_public_url(&url);
-            shared.set_status(TunnelStatus::Running { url });
+    let action = process_cf_line(
+        state,
+        line,
+        is_custom,
+        expected_custom_url,
+        auto_region_active,
+    );
+    match &action {
+        LineAction::UrlDiscovered(url) => {
+            shared.write_public_url(url);
+            shared.push_log(
+                "supervisor",
+                format!(
+                    "Quick Tunnel URL assigned ({url}), waiting for Cloudflare edge connection..."
+                ),
+            );
         }
+        LineAction::EdgeReady { url } => {
+            shared.write_public_url(url);
+            shared.set_status(TunnelStatus::Running { url: url.clone() });
+        }
+        LineAction::None | LineAction::FallbackToUs => {}
     }
+    action
 }
 
 fn backoff_delay_secs(attempt: u32) -> u64 {

@@ -40,7 +40,7 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith("v")) {
-            $tag = "v3.0.0"
+            $tag = "v3.1.0"
           }
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {

@@ -53,6 +53,7 @@ pub struct AppStatusSnapshot {
     pub config: AppConfig,
     pub snippets: ClientConfigSnippets,
     pub app_data_dir: String,
+    pub autostart_enabled: bool,
 }
 
 struct HttpServerHandle {
@@ -396,7 +397,10 @@ impl AppRuntime {
             .unwrap_or((cfg.auth_enabled, String::new()));
 
         let tools_total = self.registry.total_count();
-        let tools_enabled = self.registry.list_enabled(&cfg.enabled_groups).len();
+        let tools_enabled = self
+            .registry
+            .list_enabled_filtered(&cfg.enabled_groups, cfg.read_only_mode)
+            .len();
         let tool_counts_by_group = self.registry.counts_by_group();
 
         let cf_path = find_cloudflared(&self.paths);
@@ -436,6 +440,7 @@ impl AppRuntime {
             config: cfg,
             snippets,
             app_data_dir: self.paths.root.display().to_string(),
+            autostart_enabled: crate::autostart::is_autostart_enabled(),
         }
     }
 }

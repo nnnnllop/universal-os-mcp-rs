@@ -33,7 +33,7 @@ tauri = { version = "2.13", features = ["custom-protocol", "tray-icon", "image-p
 tauri-plugin-single-instance = "2.5"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_System_Console", "Win32_Foundation"] }
+windows = { workspace = true, features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_Registry"] }
 
 [build-dependencies]
 tauri-build = "2.8"

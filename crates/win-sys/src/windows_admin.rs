@@ -422,15 +422,19 @@ pub fn register(registry: &mut ToolRegistry) {
                         let val_json: Value = match REG_VALUE_TYPE(vtype) {
                             REG_SZ | REG_EXPAND_SZ => {
                                 let u16s: Vec<u16> = data
-                                    .chunks_exact(2)
-                                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                    .as_chunks::<2>()
+                                    .0
+                                    .iter()
+                                    .map(|&c| u16::from_le_bytes(c))
                                     .collect();
                                 json!(String::from_utf16_lossy(&u16s).trim_end_matches('\0'))
                             }
                             REG_MULTI_SZ => {
                                 let u16s: Vec<u16> = data
-                                    .chunks_exact(2)
-                                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                    .as_chunks::<2>()
+                                    .0
+                                    .iter()
+                                    .map(|&c| u16::from_le_bytes(c))
                                     .collect();
                                 let items: Vec<String> = String::from_utf16_lossy(&u16s)
                                     .split('\0')

@@ -61,6 +61,13 @@
       </aside>
 
       <main class="main-content">
+        <div id="update-banner" class="update-banner hidden">
+          <span id="update-banner-text"></span>
+          <button id="btn-open-update" class="btn btn-primary btn-xs" type="button" data-i18n="btn_open_release">
+            Open Release
+          </button>
+        </div>
+
         <!-- DASHBOARD -->
         <section id="tab-dashboard" class="tab-panel active">
           <header class="page-header">
@@ -138,7 +145,7 @@
             <div class="card stat-card">
               <div class="stat-label" data-i18n="stat_tools">Tools Exposed</div>
               <div id="stat-tools-val" class="stat-value">0 / 0</div>
-              <div class="stat-meta muted" data-i18n="stat_tools_short">Settings &rarr; Groups</div>
+              <div id="stat-tools-sub" class="stat-meta muted" data-i18n="stat_tools_short">Settings &rarr; Groups</div>
             </div>
             <div class="card stat-card">
               <div class="stat-label" data-i18n="stat_vision">Vision Cache</div>
@@ -160,6 +167,7 @@
                     <button id="btn-copy-mcp" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_mcp">Copy /mcp</button>
                     <button id="btn-copy-sse" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_sse">Copy /sse</button>
                     <button id="btn-check-health" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_health">Check</button>
+                    <button id="btn-check-external" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_check_external">Check External (DoH)</button>
                   </div>
                   <div id="health-result" class="helper-text muted"></div>
                 </div>
@@ -310,7 +318,8 @@
           <div id="subtab-live" class="card">
             <div class="card-header-inline">
               <h2 data-i18n="lbl_live_logs">Events &amp; Logs</h2>
-              <div class="row-gap">
+              <div class="row-gap wrap-gap">
+                <input id="log-search" class="filter-input" type="text" data-i18n-placeholder="ph_log_search" placeholder="Search logs..." />
                 <label class="log-filter-label">
                   <input id="chk-raw-logs" type="checkbox" />
                   <span data-i18n="lbl_raw_logs">Show raw cloudflared logs</span>
@@ -325,7 +334,17 @@
           <div id="subtab-audit" class="card hidden">
             <div class="card-header-inline">
               <h2 data-i18n="lbl_audit_logs">Recent Tool Calls (SQLite)</h2>
-              <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_refresh">Refresh</button>
+              <div class="row-gap wrap-gap">
+                <input id="audit-search" class="filter-input" type="text" data-i18n-placeholder="ph_audit_search" placeholder="Filter tool / summary..." />
+                <select id="audit-group" class="filter-select">
+                  <option value="" data-i18n="filter_all_groups">All groups</option>
+                </select>
+                <label class="log-filter-label">
+                  <input id="audit-errors-only" type="checkbox" />
+                  <span data-i18n="filter_errors_only">Errors only</span>
+                </label>
+                <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_refresh">Refresh</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -355,6 +374,9 @@
               </p>
             </div>
             <div class="header-actions">
+              <button id="btn-check-updates" class="btn btn-secondary" type="button" data-i18n="btn_check_updates">
+                Check Updates
+              </button>
               <button id="btn-open-data-dir" class="btn btn-secondary" type="button" data-i18n="btn_open_dir">
                 Open Data Folder
               </button>
@@ -365,7 +387,16 @@
           </header>
 
           <div class="card">
-            <h2 data-i18n="lbl_tool_groups">Tool Groups (LLM Context Control)</h2>
+            <div class="card-header-inline">
+              <h2 data-i18n="lbl_tool_groups">Tool Groups (LLM Context Control)</h2>
+              <div class="row-gap wrap-gap">
+                <span class="muted small-label" data-i18n="lbl_presets">Presets:</span>
+                <button class="chip preset-btn" data-preset="minimal" type="button" data-i18n="preset_minimal">Minimal</button>
+                <button class="chip preset-btn" data-preset="dev" type="button" data-i18n="preset_dev">Dev &amp; Files</button>
+                <button class="chip preset-btn" data-preset="browser" type="button" data-i18n="preset_browser">Browser</button>
+                <button class="chip preset-btn" data-preset="all" type="button" data-i18n="preset_all">All</button>
+              </div>
+            </div>
             <p class="muted" data-i18n="tool_groups_desc">
               Disable groups you do not need to shrink the MCP tool schema sent to the model. Changes apply immediately.
             </p>
@@ -417,8 +448,20 @@
                 <span data-i18n="lbl_auth_enabled">Require Bearer Token Auth</span>
               </label>
               <label class="switch-item">
+                <input id="cfg-read-only" type="checkbox" />
+                <span data-i18n="lbl_read_only">Read-Only Mode (block edits/commands)</span>
+              </label>
+              <label class="switch-item">
                 <input id="cfg-auto-restart" type="checkbox" />
                 <span data-i18n="lbl_auto_restart">Auto-restart Tunnel</span>
+              </label>
+              <label class="switch-item">
+                <input id="cfg-auto-start-server" type="checkbox" />
+                <span data-i18n="lbl_auto_start_server">Auto-start Server on Launch</span>
+              </label>
+              <label class="switch-item">
+                <input id="cfg-autostart" type="checkbox" />
+                <span data-i18n="lbl_autostart">Launch on Windows Sign-In</span>
               </label>
               <label class="switch-item">
                 <input id="cfg-minimize-tray" type="checkbox" />

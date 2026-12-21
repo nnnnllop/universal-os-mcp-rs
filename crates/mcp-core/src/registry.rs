@@ -137,10 +137,29 @@ impl ToolRegistry {
         });
     }
 
+    pub fn is_read_only_tool(entry: &RegisteredTool) -> bool {
+        // `http_request` can send POST/PUT/DELETE requests, so exclude it in strict read-only mode.
+        if entry.tool.name.as_ref() == "http_request" {
+            return false;
+        }
+        entry
+            .tool
+            .annotations
+            .as_ref()
+            .and_then(|a| a.read_only_hint)
+            == Some(true)
+    }
+
     pub fn list_enabled(&self, flags: &ToolGroupFlags) -> Vec<Tool> {
+        self.list_enabled_filtered(flags, false)
+    }
+
+    pub fn list_enabled_filtered(&self, flags: &ToolGroupFlags, read_only_only: bool) -> Vec<Tool> {
         self.tools
             .iter()
-            .filter(|t| t.group.is_enabled(flags))
+            .filter(|t| {
+                t.group.is_enabled(flags) && (!read_only_only || Self::is_read_only_tool(t))
+            })
             .map(|t| t.tool.clone())
             .collect()
     }

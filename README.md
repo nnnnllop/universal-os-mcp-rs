@@ -47,11 +47,12 @@ flowchart LR
   - **`--stdio`**: Parallel instances allowed! Zero console window, logs strictly to `stderr`, pure JSON-RPC on `stdout` for Cursor, Claude Desktop, and local MCP clients.
   - **`--headless`**: Attaches to parent console on Windows (`AttachConsole`) with `--quick`, `--custom`, `--no-tunnel`, `--no-auth`, and `--port <u16>` flags and clean `Ctrl+C` shutdown.
 - **88 strongly-typed MCP tools** organized into 8 toggleable groups (plus always-on `meta`) so you can shrink the tool schema sent to your LLM.
-- **Human-readable EN/RU UI & logs**: clean status banner, 1-click **With Token / No Token** switch, masked token preview in snippets, dark scrollbars, and optional raw `cloudflared` log toggle.
+- **Human-readable EN/RU UI & logs**: clean status banner, 1-click **With Token / No Token** switch, 1-click **Tool Group presets** (Minimal / Dev / Browser / All), log/audit search & filters, masked token preview in snippets, dark scrollbars, **External DoH Health Check**, Windows sign-in autostart, auto-start server, and GitHub update notifications.
 - **Security by default**:
   - HTTP binds strictly to `127.0.0.1:<port>` (never `0.0.0.0`).
   - Dynamic DNS-rebinding `Host` guard (allows loopback, `*.trycloudflare.com`, configured hostname, and active `public_url.txt`; rejects foreign hosts with `403`).
   - Constant-time `Bearer` / `X-API-Key` authentication middleware on `/mcp` and `/sse` (256-bit CSPRNG token).
+  - Optional **Read-Only mode** centrally blocks mutating/exec tools (including `http_request`).
   - Single-port `/_vision/{token}` store backed by LRU memory limit (64 MiB default), 128-bit CSPRNG URL-safe tokens, and TTL expiry.
   - Windows Job Objects (`KILL_ON_JOB_CLOSE`) on shell jobs, ConPTY, Edge/Chrome, and `cloudflared.exe` to prevent orphan processes.
   - `CREATE_NO_WINDOW` (`0x08000000`) on all helper CLI processes (`cloudflared`, `winget`, `taskkill`).

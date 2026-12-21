@@ -13,13 +13,26 @@
     "browser"
   ];
 
+  const TOOL_PRESETS = {
+    minimal: ["core_files"],
+    dev: ["core_files", "git_archive", "network", "watchers", "system_jobs"],
+    browser: ["core_files", "browser", "win_ui"],
+    all: TOOL_GROUPS
+  };
+
   let state = null;
   let selectedMode = "quick";
   let activeSnippet = "plain_text";
   let tokenVisible = false;
   let rawLogEntries = [];
   let rawSetupEntries = [];
+  let rawAuditRows = [];
   let showRawLogs = false;
+  let logSearchQuery = "";
+  let auditSearchQuery = "";
+  let auditGroupFilter = "";
+  let auditErrorsOnly = false;
+  let latestReleaseUrl = "";
   let settingsDirty = false;
   let toastTimer = null;
 
@@ -187,6 +200,23 @@
         text: `Запускаем cloudflared (${modeName})...`
       };
     }
+    if (lower.includes("waiting for cloudflare edge connection")) {
+      const u = raw.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      return {
+        visible: true,
+        sourceLabel,
+        text: u
+          ? `Получена ссылка ${u[0]} — ждём подключения к Cloudflare edge...`
+          : "Получена ссылка Quick Tunnel — ждём подключения к Cloudflare edge..."
+      };
+    }
+    if (lower.includes("auto region blocked on port 7844")) {
+      return {
+        visible: true,
+        sourceLabel,
+        text: "Регион Auto заблокирован на порту 7844 — автоматически переключаемся на US..."
+      };
+    }
     if (lower.startsWith("stopping cloudflared")) {
       return { visible: true, sourceLabel, text: "Останавливаем туннель Cloudflare..." };
     }
@@ -297,16 +327,25 @@
   }
 
   function renderLogList(entries, boxId, emptyKey, respectCleanFilter) {
+    const query = respectCleanFilter ? logSearchQuery.trim().toLowerCase() : "";
     const lines = [];
     for (const entry of entries) {
       const h = humanizeLogEntry(entry);
       if (respectCleanFilter && !showRawLogs && !h.visible) continue;
       if (!h.text) continue;
-      lines.push(`[${entry.ts}] [${h.sourceLabel}] ${h.text}`);
+      const formatted = `[${entry.ts}] [${h.sourceLabel}] ${h.text}`;
+      if (query && !formatted.toLowerCase().includes(query) && !String(entry.line || "").toLowerCase().includes(query)) {
+        continue;
+      }
+      lines.push(formatted);
     }
     const box = byId(boxId);
     if (lines.length === 0) {
-      box.textContent = emptyKey ? window.t(emptyKey) : "";
+      if (query && entries.length > 0) {
+        box.textContent = window.t("empty_filtered");
+      } else {
+        box.textContent = emptyKey ? window.t(emptyKey) : "";
+      }
     } else {
       box.textContent = lines.join("\n");
       box.scrollTop = box.scrollHeight;
@@ -427,6 +466,9 @@
     dot.className = "status-dot " + (snap.http_running ? (tInfo.dot === "dot-error" ? "dot-error" : "dot-running") : tInfo.dot);
 
     byId("stat-tools-val").textContent = `${snap.tools_enabled} / ${snap.tools_total}`;
+    byId("stat-tools-sub").textContent = snap.config && snap.config.read_only_mode
+      ? window.t("stat_tools_ro_fmt")
+      : window.t("stat_tools_short");
     byId("stat-vision-val").textContent = String(snap.vision_items);
     byId("stat-vision-sub").textContent = formatBytes(snap.vision_used_bytes);
 
@@ -485,7 +527,12 @@
     byId("cfg-hostname").value = cfg.hostname || "";
     byId("cfg-tunnel-name").value = cfg.tunnel_name || "universal-os-mcp";
     byId("cfg-auth-enabled").checked = Boolean(cfg.auth_enabled);
+    byId("cfg-read-only").checked = Boolean(cfg.read_only_mode);
     byId("cfg-auto-restart").checked = Boolean(cfg.auto_restart);
+    byId("cfg-auto-start-server").checked = Boolean(cfg.auto_start_server);
+    if (state && typeof state.autostart_enabled === "boolean") {
+      byId("cfg-autostart").checked = state.autostart_enabled;
+    }
     byId("cfg-minimize-tray").checked = Boolean(cfg.minimize_to_tray);
     byId("cfg-vision-mb").value = cfg.vision_max_memory_mb;
     byId("cfg-vision-ttl").value = cfg.vision_ttl_secs;
@@ -539,7 +586,9 @@
     base.hostname = byId("cfg-hostname").value.trim();
     base.tunnel_name = byId("cfg-tunnel-name").value.trim() || "universal-os-mcp";
     base.auth_enabled = byId("cfg-auth-enabled").checked;
+    base.read_only_mode = byId("cfg-read-only").checked;
     base.auto_restart = byId("cfg-auto-restart").checked;
+    base.auto_start_server = byId("cfg-auto-start-server").checked;
     base.minimize_to_tray = byId("cfg-minimize-tray").checked;
     base.vision_max_memory_mb = parseInt(byId("cfg-vision-mb").value, 10) || 64;
     base.vision_ttl_secs = parseInt(byId("cfg-vision-ttl").value, 10) || 300;
@@ -583,54 +632,120 @@
     } catch (_) {}
   }
 
+  function populateAuditGroupFilter() {
+    const sel = byId("audit-group");
+    if (!sel) return;
+    const prev = auditGroupFilter;
+    sel.textContent = "";
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = window.t("filter_all_groups");
+    sel.appendChild(allOpt);
+    const groups = new Set(TOOL_GROUPS.concat(["meta"]));
+    rawAuditRows.forEach((r) => {
+      if (r.group_name) groups.add(r.group_name);
+    });
+    Array.from(groups).sort().forEach((g) => {
+      const opt = document.createElement("option");
+      opt.value = g;
+      opt.textContent = g;
+      sel.appendChild(opt);
+    });
+    sel.value = prev;
+  }
+
+  function renderAuditTable() {
+    const tbody = byId("audit-tbody");
+    tbody.textContent = "";
+    if (!rawAuditRows || rawAuditRows.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "muted";
+      td.textContent = window.t("empty_audit");
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const q = auditSearchQuery.trim().toLowerCase();
+    const filtered = rawAuditRows.filter((r) => {
+      if (auditErrorsOnly && r.ok) return false;
+      if (auditGroupFilter && r.group_name !== auditGroupFilter) return false;
+      if (q) {
+        const hay = `${r.tool_name || ""} ${r.group_name || ""} ${r.summary || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "muted";
+      td.textContent = window.t("empty_filtered");
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    filtered.forEach((r) => {
+      const tr = document.createElement("tr");
+
+      const tdTs = document.createElement("td");
+      tdTs.className = "mono";
+      tdTs.textContent = (r.ts || "").slice(11, 19) || r.ts;
+
+      const tdTool = document.createElement("td");
+      tdTool.className = "mono";
+      tdTool.textContent = r.tool_name;
+
+      const tdGroup = document.createElement("td");
+      tdGroup.textContent = r.group_name;
+
+      const tdMs = document.createElement("td");
+      tdMs.className = "mono";
+      tdMs.textContent = String(r.duration_ms);
+
+      const tdStatus = document.createElement("td");
+      const pill = document.createElement("span");
+      pill.className = "stat-pill " + (r.ok ? "pill-running" : "pill-error");
+      pill.textContent = window.t(r.ok ? "audit_ok" : "audit_err");
+      tdStatus.appendChild(pill);
+
+      const tdSummary = document.createElement("td");
+      tdSummary.className = "summary-cell";
+      tdSummary.textContent = r.summary;
+
+      tr.append(tdTs, tdTool, tdGroup, tdMs, tdStatus, tdSummary);
+      tbody.appendChild(tr);
+    });
+  }
+
   async function refreshAudit() {
     try {
-      const rows = await invoke("get_audit_log", { limit: 150 });
-      const tbody = byId("audit-tbody");
-      tbody.textContent = "";
-      if (!rows || rows.length === 0) {
-        const tr = document.createElement("tr");
-        const td = document.createElement("td");
-        td.colSpan = 6;
-        td.className = "muted";
-        td.textContent = window.t("empty_audit");
-        tr.appendChild(td);
-        tbody.appendChild(tr);
-        return;
-      }
-      rows.forEach((r) => {
-        const tr = document.createElement("tr");
-
-        const tdTs = document.createElement("td");
-        tdTs.className = "mono";
-        tdTs.textContent = (r.ts || "").slice(11, 19) || r.ts;
-
-        const tdTool = document.createElement("td");
-        tdTool.className = "mono";
-        tdTool.textContent = r.tool_name;
-
-        const tdGroup = document.createElement("td");
-        tdGroup.textContent = r.group_name;
-
-        const tdMs = document.createElement("td");
-        tdMs.className = "mono";
-        tdMs.textContent = String(r.duration_ms);
-
-        const tdStatus = document.createElement("td");
-        const pill = document.createElement("span");
-        pill.className = "stat-pill " + (r.ok ? "pill-running" : "pill-error");
-        pill.textContent = window.t(r.ok ? "audit_ok" : "audit_err");
-        tdStatus.appendChild(pill);
-
-        const tdSummary = document.createElement("td");
-        tdSummary.className = "summary-cell";
-        tdSummary.textContent = r.summary;
-
-        tr.append(tdTs, tdTool, tdGroup, tdMs, tdStatus, tdSummary);
-        tbody.appendChild(tr);
-      });
+      const rows = await invoke("get_audit_log", { limit: 300 });
+      rawAuditRows = Array.isArray(rows) ? rows : [];
+      populateAuditGroupFilter();
+      renderAuditTable();
     } catch (err) {
       showToast(String(err), true);
+    }
+  }
+
+  async function checkForUpdates(silent) {
+    try {
+      const res = await invoke("check_for_updates");
+      if (res && res.update_available) {
+        latestReleaseUrl = res.release_url || "";
+        byId("update-banner-text").textContent = window.t("update_available_fmt", { v: res.latest_version });
+        byId("update-banner").classList.remove("hidden");
+      } else if (!silent && res) {
+        showToast(window.t("update_up_to_date", { v: res.current_version }));
+      }
+    } catch (err) {
+      if (!silent) showToast(window.t("update_check_err", { e: String(err) }), true);
     }
   }
 
@@ -694,6 +809,8 @@
     // Language switch
     const switchLang = async (lang) => {
       window.applyI18n(lang);
+      populateAuditGroupFilter();
+      renderAuditTable();
       renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
       renderLogList(rawSetupEntries, "setup-log", null, false);
       if (state) {
@@ -750,6 +867,29 @@
       } catch (err) {
         out.textContent = window.t("health_err_fmt", { e: String(err) });
       }
+    });
+    byId("btn-check-external").addEventListener("click", async () => {
+      const out = byId("health-result");
+      const btn = byId("btn-check-external");
+      btn.disabled = true;
+      try {
+        const res = await invoke("check_external_health");
+        const modeTxt = res.via_doh
+          ? window.t("ext_health_doh", { ip: res.resolved_ip || "?" })
+          : window.t("ext_health_dns");
+        out.textContent = window.t("ext_health_ok_fmt", {
+          s: res.status || 200,
+          m: modeTxt,
+          v: (res.body && res.body.version) || "?"
+        });
+      } catch (err) {
+        out.textContent = window.t("ext_health_err_fmt", { e: String(err) });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    byId("btn-open-update").addEventListener("click", () => {
+      if (latestReleaseUrl) invoke("open_url", { url: latestReleaseUrl });
     });
     byId("btn-toggle-token").addEventListener("click", () => {
       tokenVisible = !tokenVisible;
@@ -842,6 +982,22 @@
       showRawLogs = Boolean(e.target.checked);
       renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
     });
+    byId("log-search").addEventListener("input", (e) => {
+      logSearchQuery = e.target.value || "";
+      renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
+    });
+    byId("audit-search").addEventListener("input", (e) => {
+      auditSearchQuery = e.target.value || "";
+      renderAuditTable();
+    });
+    byId("audit-group").addEventListener("change", (e) => {
+      auditGroupFilter = e.target.value || "";
+      renderAuditTable();
+    });
+    byId("audit-errors-only").addEventListener("change", (e) => {
+      auditErrorsOnly = Boolean(e.target.checked);
+      renderAuditTable();
+    });
     byId("btn-copy-logs").addEventListener("click", () => copyText(byId("live-log-box").textContent));
     byId("btn-clear-logs").addEventListener("click", () => {
       rawLogEntries = [];
@@ -849,10 +1005,45 @@
     });
     byId("btn-refresh-audit").addEventListener("click", refreshAudit);
 
+    // Sync region selector between Setup Wizard and Settings
+    byId("wiz-region").addEventListener("change", (e) => {
+      byId("cfg-region").value = e.target.value;
+      settingsDirty = true;
+    });
+    byId("cfg-region").addEventListener("change", (e) => {
+      byId("wiz-region").value = e.target.value;
+      settingsDirty = true;
+    });
+
+    // Tool-group 1-click presets
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const enabledSet = new Set(TOOL_PRESETS[btn.dataset.preset] || TOOL_GROUPS);
+        TOOL_GROUPS.forEach((group) => {
+          const cb = byId("grp-" + group);
+          if (cb) cb.checked = enabledSet.has(group);
+        });
+        settingsDirty = true;
+      });
+    });
+
+    // Windows sign-in autostart applies immediately via HKCU Run registry key
+    byId("cfg-autostart").addEventListener("change", async (e) => {
+      try {
+        const snap = await invoke("set_autostart_cmd", { enabled: Boolean(e.target.checked) });
+        renderStatus(snap);
+      } catch (err) {
+        e.target.checked = !e.target.checked;
+        showToast(String(err), true);
+      }
+    });
+
     // Settings
     document.querySelectorAll("#tab-settings input, #tab-settings select").forEach((el) => {
+      if (el.id === "cfg-autostart") return;
       el.addEventListener("change", () => { settingsDirty = true; });
     });
+    byId("btn-check-updates").addEventListener("click", () => checkForUpdates(false));
     byId("btn-save-settings").addEventListener("click", async () => {
       try {
         const cfg = readSettingsForm();
@@ -902,6 +1093,7 @@
       showToast(String(err), true);
     }
     await refreshLogs();
+    setTimeout(() => checkForUpdates(true), 4000);
 
     setInterval(() => {
       if (state && state.http_running) {

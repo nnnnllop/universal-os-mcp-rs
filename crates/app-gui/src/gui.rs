@@ -1,13 +1,14 @@
 //! Tauri v2 desktop shell: single-instance guard, system tray, close-to-tray,
 //! clean shutdown (HTTP + tunnel-mgr + browser-cdp), and IPC commands.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
 use chrono::Utc;
-use mcp_core::config::{AppConfig, AppPaths};
+use mcp_core::config::{APP_VERSION, AppConfig, AppPaths};
 use mcp_core::state::AuditEntry;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -257,6 +258,180 @@ async fn check_local_health(
 }
 
 #[tauri::command]
+fn set_autostart_cmd(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    enabled: bool,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    crate::autostart::set_autostart_enabled(enabled).map_err(|e| format!("{e:#}"))?;
+    let msg = match (state.runtime.is_ru(), enabled) {
+        (true, true) => "Автозапуск с Windows включён.",
+        (true, false) => "Автозапуск с Windows отключён.",
+        (false, true) => "Windows sign-in autostart enabled.",
+        (false, false) => "Windows sign-in autostart disabled.",
+    };
+    emit_app_log(&app, &state.runtime, "app", msg);
+    let snap = state.runtime.status_snapshot();
+    let _ = app.emit("status-updated", &snap);
+    Ok(snap)
+}
+
+fn extract_https_host(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let authority = without_scheme.split('/').next()?;
+    let host = authority.split(':').next()?.trim().to_ascii_lowercase();
+    if host.is_empty() || !host.contains('.') {
+        None
+    } else {
+        Some(host)
+    }
+}
+
+async fn resolve_via_cloudflare_doh(host: &str) -> Option<IpAddr> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(6))
+        .build()
+        .ok()?;
+    let resp = client
+        .get("https://cloudflare-dns.com/dns-query")
+        .query(&[("name", host), ("type", "A")])
+        .header("Accept", "application/dns-json")
+        .send()
+        .await
+        .ok()?;
+    let body: serde_json::Value = resp.json().await.ok()?;
+    let answers = body.get("Answer")?.as_array()?;
+    for ans in answers {
+        if ans.get("type").and_then(|v| v.as_u64()) == Some(1)
+            && let Some(data) = ans.get("data").and_then(|v| v.as_str())
+            && let Ok(ip) = data.parse::<IpAddr>()
+        {
+            return Some(ip);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+async fn check_external_health(
+    state: State<'_, GuiState>,
+) -> std::result::Result<serde_json::Value, String> {
+    let snap = state.runtime.status_snapshot();
+    let public_url = snap.public_url.trim().trim_end_matches('/').to_string();
+    if public_url.is_empty() {
+        return Err("No active public tunnel URL yet.".to_string());
+    }
+    let Some(host) = extract_https_host(&public_url) else {
+        return Err(format!("Invalid public URL: {public_url}"));
+    };
+
+    let resolved_ip = resolve_via_cloudflare_doh(&host).await;
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(10));
+    if let Some(ip) = resolved_ip {
+        builder = builder.resolve(&host, SocketAddr::new(ip, 443));
+    }
+    let client = builder.build().map_err(|e| e.to_string())?;
+    let health_url = format!("https://{host}/health");
+    let resp = client
+        .get(&health_url)
+        .send()
+        .await
+        .map_err(|e| format!("external check failed ({health_url}): {e}"))?;
+    let status = resp.status().as_u16();
+    let body: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("HTTP {status}, invalid JSON: {e}"))?;
+    Ok(serde_json::json!({
+        "ok": status == 200 && body.get("ok").and_then(|v| v.as_bool()) == Some(true),
+        "status": status,
+        "url": health_url,
+        "via_doh": resolved_ip.is_some(),
+        "resolved_ip": resolved_ip.map(|ip| ip.to_string()),
+        "body": body,
+    }))
+}
+
+fn parse_semver(tag: &str) -> Option<(u64, u64, u64)> {
+    let clean = tag.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split('-').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+#[tauri::command]
+async fn check_for_updates() -> std::result::Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent(format!("UniversalOSMCP/{APP_VERSION}"))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://api.github.com/repos/nnnnllop/universal-os-mcp-rs/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("GitHub update check failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub API returned HTTP {}", resp.status()));
+    }
+    let data: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("invalid GitHub response: {e}"))?;
+    let latest_tag = data
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let release_url = data
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/nnnnllop/universal-os-mcp-rs/releases/latest")
+        .to_string();
+    let current = parse_semver(APP_VERSION);
+    let latest = parse_semver(&latest_tag);
+    let update_available = match (current, latest) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    };
+    Ok(serde_json::json!({
+        "current_version": APP_VERSION,
+        "latest_version": latest_tag.trim_start_matches(['v', 'V']),
+        "update_available": update_available,
+        "release_url": release_url,
+    }))
+}
+
+#[tauri::command]
+fn open_url(url: String) -> std::result::Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://github.com/nnnnllop/universal-os-mcp-rs") {
+        return Err("Refusing to open non-repository URL.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(tunnel_mgr::CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("failed to open browser: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = trimmed;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     trigger_clean_quit(app);
 }
@@ -348,6 +523,23 @@ pub fn run_gui() -> Result<()> {
             }
             tray_builder.build(app)?;
 
+            // Optional auto-start of MCP server (and tunnel when mode is quick/custom).
+            if runtime.config_snapshot().auto_start_server {
+                let app_start = app.handle().clone();
+                let rt_start = Arc::clone(&runtime);
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = rt_start.start_stack(true, None).await {
+                        let msg = if rt_start.is_ru() {
+                            format!("Автозапуск сервера не удался: {err:#}")
+                        } else {
+                            format!("Auto-start server failed: {err:#}")
+                        };
+                        emit_app_log(&app_start, &rt_start, "app", msg);
+                    }
+                    let _ = app_start.emit("status-updated", rt_start.status_snapshot());
+                });
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -371,13 +563,17 @@ pub fn run_gui() -> Result<()> {
             stop_server,
             save_settings,
             set_auth_enabled,
+            set_autostart_cmd,
             regenerate_auth_token,
             get_logs,
             get_audit_log,
             install_cloudflared_cmd,
             setup_custom_domain_cmd,
             open_data_dir,
+            open_url,
             check_local_health,
+            check_external_health,
+            check_for_updates,
             quit_app,
         ])
         .run(tauri::generate_context!())
