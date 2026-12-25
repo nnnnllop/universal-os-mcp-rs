@@ -329,6 +329,27 @@ fn benign_windows_dns_resolver_errors_do_not_pollute_last_error() {
     assert!(st.last_error.contains("fatal origin connection failure"));
 }
 
+#[test]
+fn connectivity_precheck_info_lines_do_not_error_or_fallback() {
+    let mut st = TunnelLineState::default();
+    let lines = [
+        "2026-12-25T15:39:34Z INF |  UDP Connectivity  us-region1.v2.argotunnel.com  FAIL    QUIC connection failed               |",
+        "2026-12-25T15:39:34Z INF precheck component=\"UDP Connectivity\" details=\"QUIC connection failed\" run_id=abc status=fail target=us-region1.v2.argotunnel.com",
+        "2026-12-25T15:39:34Z INF Tip: allow outbound UDP on port 7844 if you want QUIC transport.",
+    ];
+    for line in lines {
+        assert_eq!(
+            process_cf_line(&mut st, line, false, None, true),
+            LineAction::None
+        );
+        assert!(
+            st.last_error.is_empty(),
+            "unexpected last_error for: {line}"
+        );
+        assert!(!st.fallback_to_us_triggered);
+    }
+}
+
 #[tokio::test]
 async fn supervisor_starts_stopped_and_subscribes() {
     let tmp = tempfile::tempdir().expect("tempdir");

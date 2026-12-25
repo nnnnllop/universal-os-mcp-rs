@@ -54,15 +54,153 @@ impl ToolRegistry {
         Self::default()
     }
 
+    /// Recursively normalize `schemars 1.0` Draft 2020-12 output into
+    /// Draft-07 / OpenAPI-friendly JSON Schema so strict MCP clients
+    /// (Gemini, OpenAI, Cursor, Cline, etc.) accept every tool definition.
+    fn normalize_schema_value(
+        val: &mut Value,
+        defs: &serde_json::Map<String, Value>,
+        depth: usize,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        let Value::Object(map) = val else {
+            return;
+        };
+
+        if let Some(ref_str) = map
+            .get("$ref")
+            .and_then(|v| v.as_str())
+            .map(ToString::to_string)
+            && let Some(name) = ref_str
+                .strip_prefix("#/$defs/")
+                .or_else(|| ref_str.strip_prefix("#/definitions/"))
+            && let Some(target) = defs.get(name)
+        {
+            let description = map.get("description").cloned();
+            let default_val = map.get("default").cloned();
+            let mut replacement = target.clone();
+            if let Value::Object(ref mut rmap) = replacement {
+                if let Some(d) = description {
+                    rmap.entry("description".to_string()).or_insert(d);
+                }
+                if let Some(d) = default_val {
+                    rmap.entry("default".to_string()).or_insert(d);
+                }
+            }
+            *val = replacement;
+            Self::normalize_schema_value(val, defs, depth + 1);
+            return;
+        }
+
+        map.remove("$schema");
+        map.remove("$defs");
+        map.remove("definitions");
+
+        if let Some(Value::Array(types)) = map.get("type")
+            && let Some(non_null) = types
+                .iter()
+                .filter_map(|v| v.as_str())
+                .find(|t| *t != "null")
+                .map(ToString::to_string)
+        {
+            map.insert("type".to_string(), Value::String(non_null));
+        }
+
+        for key in ["anyOf", "oneOf"] {
+            let candidate = map.get(key).and_then(|v| v.as_array()).and_then(|arr| {
+                if arr.len() != 2 {
+                    return None;
+                }
+                let is_null = |v: &Value| {
+                    v.as_object()
+                        .and_then(|o| o.get("type"))
+                        .and_then(|t| t.as_str())
+                        == Some("null")
+                };
+                if is_null(&arr[0]) && arr[1].is_object() {
+                    Some(arr[1].clone())
+                } else if is_null(&arr[1]) && arr[0].is_object() {
+                    Some(arr[0].clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(Value::Object(branch)) = candidate {
+                map.remove(key);
+                for (bk, bv) in branch {
+                    if matches!(bk.as_str(), "description" | "default") {
+                        map.entry(bk).or_insert(bv);
+                    } else {
+                        map.insert(bk, bv);
+                    }
+                }
+            }
+        }
+
+        if let Some(fmt) = map.get("format").and_then(|v| v.as_str())
+            && matches!(
+                fmt,
+                "uint"
+                    | "uint8"
+                    | "uint16"
+                    | "uint32"
+                    | "uint64"
+                    | "int8"
+                    | "int16"
+                    | "int32"
+                    | "int64"
+                    | "usize"
+                    | "isize"
+                    | "float"
+                    | "double"
+            )
+        {
+            map.remove("format");
+        }
+
+        if let Some(Value::Object(props)) = map.get_mut("properties") {
+            for prop_val in props.values_mut() {
+                Self::normalize_schema_value(prop_val, defs, depth + 1);
+            }
+        }
+        for key in ["items", "additionalProperties"] {
+            if let Some(child) = map.get_mut(key) {
+                Self::normalize_schema_value(child, defs, depth + 1);
+            }
+        }
+        for key in ["anyOf", "oneOf", "allOf"] {
+            if let Some(Value::Array(arr)) = map.get_mut(key) {
+                for item in arr.iter_mut() {
+                    Self::normalize_schema_value(item, defs, depth + 1);
+                }
+            }
+        }
+    }
+
     /// Generate an MCP JSON Schema object (`{"type": "object", ...}`) from `P`.
     fn schema_for<P: JsonSchema>() -> Arc<JsonObject> {
         let schema = schemars::schema_for!(P);
-        let value = serde_json::to_value(schema).unwrap_or_else(|_| serde_json::json!({}));
+        let mut value = serde_json::to_value(schema).unwrap_or_else(|_| serde_json::json!({}));
+        let mut defs = serde_json::Map::new();
+        if let Value::Object(ref map) = value {
+            for key in ["$defs", "definitions"] {
+                if let Some(Value::Object(d)) = map.get(key) {
+                    for (dk, dv) in d {
+                        defs.insert(dk.clone(), dv.clone());
+                    }
+                }
+            }
+        }
+        Self::normalize_schema_value(&mut value, &defs, 0);
         let mut obj = match value {
             Value::Object(map) => map,
             _ => JsonObject::new(),
         };
         obj.remove("$schema");
+        obj.remove("$defs");
+        obj.remove("definitions");
         obj.entry("type".to_string())
             .or_insert_with(|| Value::String("object".to_string()));
         obj.entry("properties".to_string())

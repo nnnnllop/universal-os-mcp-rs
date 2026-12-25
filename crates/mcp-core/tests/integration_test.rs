@@ -209,6 +209,52 @@ async fn http_auth_vision_dual_transport_and_audit() {
         "ping output missing version: {ping_text}"
     );
 
+    // 4b. Streamable HTTP tools/list works even when Accept is only application/json,
+    // and every returned schema is normalized (no $defs, $ref, type arrays, or uint/int formats).
+    let tools_resp = client
+        .post(format!("{base}/mcp"))
+        .header("Authorization", format!("BEARER {token}"))
+        .header("mcp-session-id", &session_id)
+        .header("Accept", "application/json")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .send()
+        .await
+        .expect("mcp tools/list");
+    assert_eq!(tools_resp.status().as_u16(), 200);
+    let tools_body = tools_resp.text().await.expect("tools/list body");
+    let tools_data_line = tools_body
+        .lines()
+        .find_map(|l| l.strip_prefix("data: ").filter(|d| !d.trim().is_empty()))
+        .unwrap_or(&tools_body);
+    let tools_json: Value = serde_json::from_str(tools_data_line).expect("tools/list JSON");
+    let tools = tools_json["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    assert!(!tools.is_empty(), "tools/list must return tools");
+    for tool in tools {
+        let s = serde_json::to_string(&tool["inputSchema"]).unwrap();
+        let name = tool["name"].as_str().unwrap_or("?");
+        assert!(!s.contains("\"$defs\""), "{name} still has $defs: {s}");
+        assert!(!s.contains("\"$ref\""), "{name} still has $ref: {s}");
+        assert!(
+            !s.contains("\"type\":["),
+            "{name} still has type array: {s}"
+        );
+        assert!(
+            !s.contains("\"format\":\"uint"),
+            "{name} still has uint format: {s}"
+        );
+        assert!(
+            !s.contains("\"format\":\"int"),
+            "{name} still has int format: {s}"
+        );
+    }
+
     // Verify SQLite audit log recorded ping
     let audit = ctx.db.recent_audit(10).expect("recent_audit");
     assert!(audit.iter().any(|e| e.tool_name == "ping" && e.ok));
@@ -265,6 +311,35 @@ async fn http_auth_vision_dual_transport_and_audit() {
         got_init_reply,
         "did not receive SSE initialize response: {buffer}"
     );
+
+    // Send initialized + tools/list over legacy SSE
+    let _ = client
+        .post(format!("{base}{endpoint}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .send()
+        .await
+        .expect("sse initialized");
+    let sse_tools_post = client
+        .post(format!("{base}{endpoint}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {} }))
+        .send()
+        .await
+        .expect("sse tools/list post");
+    assert_eq!(sse_tools_post.status().as_u16(), 202);
+    let mut got_sse_tools = false;
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("sse tools/list timeout")
+    {
+        buffer.push_str(&String::from_utf8_lossy(&chunk.expect("sse tools chunk")));
+        if buffer.contains("\"id\":9") && buffer.contains("\"ping\"") {
+            got_sse_tools = true;
+            break;
+        }
+    }
+    assert!(got_sse_tools, "did not receive SSE tools/list response");
 
     shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(3), srv_task).await;

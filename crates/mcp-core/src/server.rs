@@ -170,6 +170,34 @@ async fn host_guard_middleware(
     }
 }
 
+/// Normalize `Accept` header on `/mcp` so clients sending only `application/json`
+/// or `*/*` do not get rejected with `406 Not Acceptable` by `rmcp`.
+async fn normalize_mcp_accept_middleware(mut request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    if path == "/mcp" || path == "/mcp/" {
+        let accept = request
+            .headers()
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if request.method() == Method::POST {
+            if !(accept.contains("application/json") && accept.contains("text/event-stream")) {
+                request.headers_mut().insert(
+                    header::ACCEPT,
+                    HeaderValue::from_static("application/json, text/event-stream"),
+                );
+            }
+        } else if request.method() == Method::GET && !accept.contains("text/event-stream") {
+            request.headers_mut().insert(
+                header::ACCEPT,
+                HeaderValue::from_static("text/event-stream"),
+            );
+        }
+    }
+    next.run(request).await
+}
+
 /// Build the complete Axum router with Streamable HTTP (`/mcp`), legacy SSE (`/sse`),
 /// `/health`, `/_vision/{token}`, CORS, dynamic Host guard, and constant-time Bearer auth middleware.
 pub fn build_router(state: HttpServerState, shutdown: CancellationToken) -> Router {
@@ -209,6 +237,7 @@ pub fn build_router(state: HttpServerState, shutdown: CancellationToken) -> Rout
         .nest_service("/mcp", streamable_service)
         .merge(sse_router)
         .with_state(state.clone())
+        .layer(middleware::from_fn(normalize_mcp_accept_middleware))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state.auth),
             bearer_auth_middleware,

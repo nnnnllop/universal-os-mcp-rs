@@ -186,6 +186,7 @@
     if (!raw) return { visible: false, sourceLabel, text: "", level: "info" };
 
     if (src === "cloudflared") {
+      const isInfoLine = lower.includes(" inf ");
       const urlMatch = raw.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       if (urlMatch) {
         return {
@@ -207,10 +208,25 @@
             : "Cloudflare tunnel connection registered and active."
         };
       }
+      if (isBenignCloudflaredLine(lower)) {
+        return { visible: false, sourceLabel, level: "info", text: raw };
+      }
       if (
-        lower.includes("127.0.0.1:7844") ||
-        lower.includes("allow outbound") ||
-        lower.includes("port 7844")
+        isInfoLine &&
+        (lower.includes("precheck") ||
+          lower.includes("udp connectivity") ||
+          lower.includes("quic connection failed") ||
+          lower.includes("connectivity pre-checks") ||
+          lower.includes("allow outbound") ||
+          lower.includes("port 7844"))
+      ) {
+        return { visible: false, sourceLabel, level: "info", text: raw };
+      }
+      if (
+        !isInfoLine &&
+        (lower.includes("127.0.0.1:7844") ||
+          lower.includes("allow outbound") ||
+          lower.includes("port 7844"))
       ) {
         return {
           visible: true,
@@ -221,16 +237,14 @@
             : "Could not reach Cloudflare edge (port 7844 / DNS). Open Settings → Cloudflare Region → select US and restart."
         };
       }
-      if (isBenignCloudflaredLine(lower)) {
-        return { visible: false, sourceLabel, level: "info", text: raw };
-      }
       if (
-        lower.includes("failed") ||
-        lower.includes(" err ") ||
-        lower.includes("error=") ||
-        lower.includes("error:") ||
-        lower.includes("unauthorized") ||
-        lower.includes("cannot ")
+        !isInfoLine &&
+        (lower.includes("failed") ||
+          lower.includes(" err ") ||
+          lower.includes("error=") ||
+          lower.includes("error:") ||
+          lower.includes("unauthorized") ||
+          lower.includes("cannot "))
       ) {
         return {
           visible: true,

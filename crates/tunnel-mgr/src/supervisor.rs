@@ -427,9 +427,19 @@ pub enum LineAction {
 }
 
 fn is_benign_cf_error(lower: &str) -> bool {
-    lower.contains("failed to initialize dns local resolver")
+    if lower.contains("failed to initialize dns local resolver")
         || lower.contains("failed to refresh dns local resolver")
         || lower.contains("cannot determine default origin")
+    {
+        return true;
+    }
+    lower.contains(" inf ")
+        && (lower.contains("precheck")
+            || lower.contains("udp connectivity")
+            || lower.contains("quic connection failed")
+            || lower.contains("connectivity pre-checks")
+            || lower.contains("allow outbound")
+            || lower.contains("port 7844"))
 }
 
 /// Process one `cloudflared` output line and return any lifecycle action to perform.
@@ -451,6 +461,7 @@ pub fn process_cf_line(
         && !is_custom
         && auto_region_active
         && !state.fallback_to_us_triggered
+        && !lower.contains(" inf ")
         && (lower.contains("127.0.0.1:7844")
             || lower.contains("allow outbound")
             || lower.contains("port 7844"))

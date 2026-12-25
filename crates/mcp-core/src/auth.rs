@@ -36,20 +36,36 @@ impl AuthState {
     }
 }
 
+fn split_auth_scheme(raw: &str) -> Option<(&str, &str)> {
+    let idx = raw.find(char::is_whitespace)?;
+    let (scheme, rest) = raw.split_at(idx);
+    Some((scheme, rest.trim()))
+}
+
 pub fn extract_token(headers: &HeaderMap) -> Option<&str> {
     if let Some(raw) = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
     {
         let trimmed = raw.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("Bearer ")
-            .or_else(|| trimmed.strip_prefix("bearer "))
-        {
-            let tok = rest.trim();
-            if !tok.is_empty() {
-                return Some(tok);
+        if let Some((scheme, rest)) = split_auth_scheme(trimmed) {
+            if scheme.eq_ignore_ascii_case("bearer") {
+                // Gracefully handle accidental doubled prefix: "Bearer Bearer <token>".
+                let tok = match split_auth_scheme(rest) {
+                    Some((inner_scheme, inner_rest))
+                        if inner_scheme.eq_ignore_ascii_case("bearer") =>
+                    {
+                        inner_rest
+                    }
+                    _ => rest,
+                };
+                if !tok.is_empty() {
+                    return Some(tok);
+                }
             }
+        } else if !trimmed.is_empty() {
+            // Clients that paste raw token into Authorization without "Bearer ".
+            return Some(trimmed);
         }
     }
     headers
@@ -91,15 +107,66 @@ pub async fn bearer_auth_middleware(
     if is_exempt(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
-    let snapshot = auth
-        .read()
-        .map(|g| g.clone())
-        .unwrap_or_else(|_| AuthState::new(true, ""));
+    let snapshot = match auth.read() {
+        Ok(guard) => guard.clone(),
+        Err(_) => {
+            tracing::error!("auth state lock poisoned; failing closed");
+            return unauthorized_response();
+        }
+    };
     if !snapshot.enabled || snapshot.token.is_empty() {
         return next.run(request).await;
     }
     match extract_token(request.headers()) {
         Some(tok) if snapshot.verify(tok) => next.run(request).await,
         _ => unauthorized_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_with(name: axum::http::HeaderName, value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(name, HeaderValue::from_str(value).unwrap());
+        h
+    }
+
+    #[test]
+    fn extracts_flexible_bearer_and_api_key_headers() {
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "Bearer abc123")),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "bearer abc123")),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "BEARER abc123")),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "Bearer Bearer abc123")),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "abc123")),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(
+                axum::http::HeaderName::from_static("x-api-key"),
+                "abc123"
+            )),
+            Some("abc123")
+        );
+        assert_eq!(
+            extract_token(&headers_with(header::AUTHORIZATION, "Basic abc123")),
+            None
+        );
+        assert!(!AuthState::new(true, "abc123").verify("wrong"));
+        assert!(AuthState::new(true, "abc123").verify("abc123"));
     }
 }
