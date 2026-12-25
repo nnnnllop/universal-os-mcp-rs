@@ -7,24 +7,32 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-server-state="stopped">
+    <div class="ambient-canvas" aria-hidden="true">
+      <div class="aurora-orb orb-a"></div>
+      <div class="aurora-orb orb-b"></div>
+      <div class="aurora-orb orb-c"></div>
+    </div>
+    <div class="grain-overlay" aria-hidden="true"></div>
+
     <div class="app-shell">
+      <!-- MACHINED SIDEBAR RAIL -->
       <aside class="sidebar">
         <div class="brand">
           <div class="brand-logo" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="5" y2="17" />
               <line x1="12" y1="5" x2="19" y2="17" />
               <line x1="5" y1="17" x2="19" y2="17" />
-              <circle cx="12" cy="5" r="2.6" fill="#38bdf8" stroke="none" />
-              <circle cx="5" cy="17" r="2.6" fill="#38bdf8" stroke="none" />
-              <circle cx="19" cy="17" r="2.6" fill="#38bdf8" stroke="none" />
+              <circle cx="12" cy="5" r="2.5" fill="#7dd3fc" stroke="none" />
+              <circle cx="5" cy="17" r="2.5" fill="#7dd3fc" stroke="none" />
+              <circle cx="19" cy="17" r="2.5" fill="#7dd3fc" stroke="none" />
               <circle cx="12" cy="13" r="3" fill="#ffffff" stroke="none" />
             </svg>
           </div>
           <div>
             <div class="brand-title">Universal OS MCP</div>
             <div class="brand-sub">
-              <span id="version-badge" class="badge badge-version">v—</span>
+              <span id="version-badge" class="badge badge-version mono">v—</span>
               <span id="sidebar-status-dot" class="status-dot dot-stopped"></span>
               <span id="sidebar-ro-badge" class="badge badge-ro hidden" data-i18n="badge_ro">RO</span>
             </div>
@@ -33,22 +41,41 @@
 
         <nav class="nav" aria-label="Main navigation">
           <button class="nav-btn active" data-tab="dashboard" type="button">
-            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/></svg>
             <span data-i18n="nav_dashboard">Dashboard</span>
           </button>
+          <button class="nav-btn" data-tab="auth" type="button">
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="M18 5l2 2"/><path d="M15 8l2 2"/></svg>
+            <span data-i18n="nav_auth">Auth &amp; Keys</span>
+            <span id="nav-keys-count" class="badge-count">0</span>
+          </button>
           <button class="nav-btn" data-tab="setup" type="button">
-            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
             <span data-i18n="nav_setup">Setup Wizard</span>
           </button>
           <button class="nav-btn" data-tab="logs" type="button">
-            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span data-i18n="nav_logs">Logs &amp; Audit</span>
           </button>
           <button class="nav-btn" data-tab="settings" type="button">
-            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span data-i18n="nav_settings">Settings</span>
           </button>
         </nav>
+
+        <!-- Persistent Mini Power Dock -->
+        <div class="power-dock">
+          <div class="power-dock-inner">
+            <span id="dock-dot" class="status-dot dot-stopped"></span>
+            <div class="power-dock-info">
+              <span id="dock-title" class="power-dock-title" data-i18n="status_stopped">Stopped</span>
+              <span id="dock-sub" class="power-dock-sub mono">127.0.0.1:8000</span>
+            </div>
+            <button id="btn-dock-power" class="power-dock-btn" type="button" title="Start / Stop" aria-label="Start or stop server">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
 
         <div class="sidebar-footer">
           <div class="footer-controls">
@@ -57,8 +84,8 @@
               <button id="lang-ru" class="lang-btn" type="button">RU</button>
             </div>
             <button id="btn-theme-toggle" class="theme-btn" type="button" title="Toggle theme" aria-label="Toggle theme">
-              <svg id="icon-sun" class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-              <svg id="icon-moon" class="nav-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <svg id="icon-sun" class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg id="icon-moon" class="nav-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
           </div>
           <button id="btn-quit" class="btn btn-ghost btn-sm full-width" type="button" data-i18n="btn_quit">
@@ -67,505 +94,599 @@
         </div>
       </aside>
 
+      <!-- MAIN VIEWPORT -->
       <main class="main-content">
-        <!-- UPGRADED AUTO-UPDATE CARD -->
+        <!-- AUTO-UPDATE BANNER -->
         <div id="update-banner" class="update-banner hidden">
-          <div class="update-top">
-            <div class="update-info">
-              <span id="update-ver-pill" class="update-ver-pill mono">v— → v—</span>
-              <span id="update-banner-text" class="update-title"></span>
+          <div class="update-banner-core">
+            <div class="update-top">
+              <div class="update-info">
+                <span id="update-ver-pill" class="update-ver-pill mono">v— → v—</span>
+                <span id="update-banner-text" class="update-title"></span>
+              </div>
+              <div class="update-actions">
+                <button id="btn-toggle-notes" class="btn btn-ghost btn-xs hidden" type="button" data-i18n="btn_whats_new">What's New</button>
+                <button id="btn-install-update" class="btn btn-primary btn-xs hidden" type="button" data-i18n="btn_install_update">Update &amp; Restart</button>
+                <button id="btn-open-update" class="btn btn-secondary btn-xs" type="button" data-i18n="btn_open_release">GitHub</button>
+                <button id="btn-dismiss-update" class="btn btn-ghost btn-xs" type="button" aria-label="Dismiss">&times;</button>
+              </div>
             </div>
-            <div class="update-actions">
-              <button id="btn-toggle-notes" class="btn btn-ghost btn-xs hidden" type="button" data-i18n="btn_whats_new">
-                What's New
-              </button>
-              <button id="btn-install-update" class="btn btn-primary btn-xs hidden" type="button" data-i18n="btn_install_update">
-                Update &amp; Restart
-              </button>
-              <button id="btn-open-update" class="btn btn-secondary btn-xs" type="button" data-i18n="btn_open_release">
-                GitHub
-              </button>
-              <button id="btn-dismiss-update" class="btn btn-ghost btn-xs" type="button" title="Dismiss" aria-label="Dismiss">&times;</button>
+            <pre id="update-notes" class="update-notes mono hidden"></pre>
+            <div id="update-progress-wrap" class="hidden">
+              <div class="progress-track"><div id="update-progress-fill" class="progress-fill"></div></div>
+              <span id="update-progress-label" class="progress-label mono"></span>
             </div>
-          </div>
-          <pre id="update-notes" class="update-notes mono hidden"></pre>
-          <div id="update-progress-wrap" class="update-progress-wrap hidden">
-            <div class="progress-track">
-              <div id="update-progress-fill" class="progress-fill"></div>
-            </div>
-            <span id="update-progress-label" class="progress-label mono"></span>
           </div>
         </div>
 
-        <!-- DASHBOARD -->
+        <!-- TAB 1: DASHBOARD -->
         <section id="tab-dashboard" class="tab-panel active">
-          <header class="page-header">
-            <div>
-              <h1 data-i18n="dash_title">Control Dashboard</h1>
-              <p class="muted" data-i18n="dash_subtitle">
-                Manage your local MCP server, Cloudflare Tunnel, auth token, and client configs.
-              </p>
-            </div>
-            <div class="header-actions">
-              <button id="btn-restart" class="btn btn-secondary" type="button" data-i18n="btn_restart">
-                Restart
-              </button>
-              <button id="btn-start-stop" class="btn btn-primary" type="button" data-i18n="btn_start">
-                Start Server
-              </button>
-            </div>
-          </header>
-
-          <div id="status-banner" class="status-banner banner-stopped">
-            <span id="status-banner-icon" class="banner-icon" aria-hidden="true">&#9679;</span>
-            <span id="status-banner-text" data-i18n="banner_stopped">
-              Server is stopped. Pick a mode below and click Start Server.
-            </span>
-          </div>
-
-          <div class="card controls-card">
-            <div class="control-row">
-              <div class="control-info">
-                <span class="field-label no-margin" data-i18n="mode_label">Connection Mode</span>
-                <span id="mode-hint" class="control-hint muted"></span>
-              </div>
-              <div class="segmented" role="group">
-                <button class="seg-btn active" data-mode="quick" type="button" data-i18n="mode_quick">
-                  Quick Tunnel
-                </button>
-                <button class="seg-btn" data-mode="custom" type="button" data-i18n="mode_custom">
-                  Custom Domain
-                </button>
-                <button class="seg-btn" data-mode="local" type="button" data-i18n="mode_local">
-                  Local Only
-                </button>
-              </div>
-            </div>
-
-            <div class="control-divider"></div>
-
-            <div class="control-row">
-              <div class="control-info">
-                <span class="field-label no-margin" data-i18n="auth_label">Access Mode</span>
-                <span id="auth-mode-hint" class="control-hint muted"></span>
-              </div>
-              <div class="segmented" role="group">
-                <button id="btn-auth-on" class="seg-btn active" type="button" data-i18n="auth_with_token">
-                  With Token
-                </button>
-                <button id="btn-auth-off" class="seg-btn" type="button" data-i18n="auth_no_token">
-                  No Token
-                </button>
-              </div>
-            </div>
-
-            <div class="control-divider"></div>
-
-            <div class="control-row">
-              <div class="control-info">
-                <span class="field-label no-margin" data-i18n="safety_label">Safety Mode</span>
-                <span id="safety-mode-hint" class="control-hint muted"></span>
-              </div>
-              <div class="segmented" role="group">
-                <button id="btn-ro-off" class="seg-btn active" type="button" data-i18n="safety_full">
-                  Full Access
-                </button>
-                <button id="btn-ro-on" class="seg-btn" type="button" data-i18n="safety_readonly">
-                  Read-Only
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="stats-grid">
-            <div class="card stat-card">
-              <div class="stat-label" data-i18n="stat_server">Local Server</div>
-              <div id="stat-server-val" class="stat-value mono">127.0.0.1:8000</div>
-              <div class="stat-sub-row">
-                <span id="stat-server-sub" class="stat-pill pill-stopped" data-i18n="status_stopped">Stopped</span>
-                <span id="stat-uptime" class="stat-meta muted mono"></span>
-              </div>
-            </div>
-            <div class="card stat-card">
-              <div class="stat-label" data-i18n="stat_tunnel">Tunnel Status</div>
-              <div id="stat-tunnel-val" class="stat-value" data-i18n="status_stopped">Stopped</div>
-              <div id="stat-tunnel-sub" class="stat-meta muted">&mdash;</div>
-            </div>
-            <div class="card stat-card">
-              <div class="stat-label" data-i18n="stat_tools">Tools Exposed</div>
-              <div id="stat-tools-val" class="stat-value">0 / 0</div>
-              <div id="stat-tools-sub" class="stat-meta muted" data-i18n="stat_tools_short">Settings &rarr; Groups</div>
-            </div>
-            <div class="card stat-card">
-              <div class="stat-label" data-i18n="stat_vision">Vision Cache</div>
-              <div id="stat-vision-val" class="stat-value">0</div>
-              <div id="stat-vision-sub" class="stat-meta muted">0 KB</div>
-            </div>
-          </div>
-
-          <div class="two-col-grid">
-            <div class="card compact-card">
-              <div class="card-row">
-                <div class="grow">
-                  <label class="field-label" data-i18n="lbl_public_url">Active Endpoint URL</label>
-                  <div class="input-group">
-                    <input id="public-url-input" class="mono" type="text" readonly value="" placeholder="—" />
-                    <button id="btn-copy-url" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
-                  </div>
-                  <div class="quick-copy-row">
-                    <button id="btn-copy-mcp" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_mcp">Copy /mcp</button>
-                    <button id="btn-copy-sse" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_sse">Copy /sse</button>
-                    <button id="btn-check-health" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_health">Check</button>
-                    <button id="btn-check-external" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_check_external">Check External (DoH)</button>
-                  </div>
-                  <div id="health-result" class="helper-text muted"></div>
+          <!-- HERO COMMAND ISLAND -->
+          <div class="bezel hero-bezel">
+            <div class="bezel-core hero-core">
+              <div class="hero-copy">
+                <div class="eyebrow mono">
+                  <span id="hero-dot" class="status-dot dot-stopped"></span>
+                  <span id="hero-eyebrow">MCP ENGINE · 127.0.0.1:8000</span>
+                </div>
+                <h1 id="hero-title" class="hero-title" data-i18n="hero_stopped">Ready to launch</h1>
+                <p id="status-banner-text" class="hero-sub" data-i18n="banner_stopped">
+                  Pick a mode below and start the MCP server with one click.
+                </p>
+                <div class="hero-pills">
+                  <span id="pill-transport" class="meta-pill mono">Quick Tunnel</span>
+                  <span id="pill-auth" class="meta-pill is-accent mono">Bearer</span>
+                  <span id="pill-safety" class="meta-pill">Full Access</span>
+                  <span id="stat-uptime-pill" class="meta-pill mono hidden">up 0s</span>
                 </div>
               </div>
+              <div class="hero-actions">
+                <button id="btn-restart" class="icon-circle-btn" type="button" title="Restart" aria-label="Restart server">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+                <button id="btn-start-stop" class="cta-pill" type="button">
+                  <span id="btn-start-stop-label" data-i18n="btn_start">Start Server</span>
+                  <span class="cta-icon-circle" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
 
-              <div id="token-section" class="card-row spacer-top">
-                <div class="grow">
-                  <label class="field-label" data-i18n="lbl_token">Bearer Auth Token</label>
+          <!-- 3-ISLAND QUICK CONTROL BAR -->
+          <div class="control-strip">
+            <div class="control-island">
+              <div class="control-island-inner">
+                <div class="island-head">
+                  <span class="island-label" data-i18n="mode_label">Connection</span>
+                  <span id="mode-hint" class="island-hint"></span>
+                </div>
+                <div class="segmented" role="group">
+                  <button class="seg-btn active" data-mode="quick" type="button" data-i18n="mode_quick">Quick</button>
+                  <button class="seg-btn" data-mode="custom" type="button" data-i18n="mode_custom">Domain</button>
+                  <button class="seg-btn" data-mode="local" type="button" data-i18n="mode_local">Local</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="control-island">
+              <div class="control-island-inner">
+                <div class="island-head">
+                  <span class="island-label" data-i18n="auth_label">Access</span>
+                  <span id="auth-mode-hint" class="island-hint"></span>
+                </div>
+                <div class="segmented" role="group">
+                  <button id="btn-auth-on" class="seg-btn active" type="button" data-i18n="auth_protected">Protected</button>
+                  <button id="btn-auth-off" class="seg-btn" type="button" data-i18n="auth_open">Open</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="control-island">
+              <div class="control-island-inner">
+                <div class="island-head">
+                  <span class="island-label" data-i18n="safety_label">Safety</span>
+                  <span id="safety-mode-hint" class="island-hint"></span>
+                </div>
+                <div class="segmented" role="group">
+                  <button id="btn-ro-off" class="seg-btn active" type="button" data-i18n="safety_full">Full</button>
+                  <button id="btn-ro-on" class="seg-btn" type="button" data-i18n="safety_readonly">Read-Only</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ASYMMETRIC BENTO TELEMETRY -->
+          <div class="bento-metrics">
+            <div class="metric-bezel">
+              <div class="metric-core">
+                <div class="stat-label" data-i18n="stat_server">Local Server</div>
+                <div id="stat-server-val" class="stat-value mono">127.0.0.1:8000</div>
+                <div class="stat-sub-row">
+                  <span id="stat-server-sub" class="stat-pill pill-stopped" data-i18n="status_stopped">Stopped</span>
+                  <span id="stat-uptime" class="stat-meta muted mono"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="metric-bezel">
+              <div class="metric-core">
+                <div class="stat-label" data-i18n="stat_tunnel">Tunnel Status</div>
+                <div id="stat-tunnel-val" class="stat-value" data-i18n="status_stopped">Stopped</div>
+                <div id="stat-tunnel-sub" class="stat-meta muted mono">&mdash;</div>
+              </div>
+            </div>
+
+            <div class="metric-bezel">
+              <div class="metric-core">
+                <div class="stat-label">
+                  <span data-i18n="stat_tools">Tools</span>
+                  <span id="stat-tools-pct" class="mono">0%</span>
+                </div>
+                <div id="stat-tools-val" class="stat-value">0 / 0</div>
+                <div class="ratio-bar"><div id="bar-tools" class="ratio-fill is-emerald"></div></div>
+              </div>
+            </div>
+
+            <div class="metric-bezel">
+              <div class="metric-core">
+                <div class="stat-label">
+                  <span data-i18n="stat_vision">Vision Cache</span>
+                  <span id="stat-vision-sub" class="mono">0 KB</span>
+                </div>
+                <div id="stat-vision-val" class="stat-value">0</div>
+                <div class="ratio-bar"><div id="bar-vision" class="ratio-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ENDPOINT & CLIENT CONFIG STUDIO -->
+          <div class="two-col-grid">
+            <div class="bezel compact">
+              <div class="bezel-core">
+                <label class="field-label" data-i18n="lbl_public_url">Active Endpoint URL</label>
+                <div class="input-group">
+                  <input id="public-url-input" class="mono" type="text" readonly value="" placeholder="—" />
+                  <button id="btn-copy-url" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
+                </div>
+                <div class="quick-copy-row">
+                  <button id="btn-copy-mcp" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_mcp">Copy /mcp</button>
+                  <button id="btn-copy-sse" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_copy_sse">Copy /sse</button>
+                  <button id="btn-check-health" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_health">Check</button>
+                  <button id="btn-check-external" class="btn btn-ghost btn-xs" type="button" data-i18n="btn_check_external">External (DoH)</button>
+                </div>
+                <div id="health-result" class="helper-text muted"></div>
+
+                <div class="auth-mini-card">
+                  <div class="auth-mini-head">
+                    <div class="auth-mini-title">
+                      <span data-i18n="lbl_active_auth">Active Credential</span>
+                      <span id="mini-auth-badge" class="stat-pill pill-accent mono">Bearer</span>
+                    </div>
+                    <button id="btn-goto-auth" class="btn-link" type="button" data-i18n="btn_manage_auth">Auth &amp; Keys &rarr;</button>
+                  </div>
                   <div id="token-controls" class="input-group">
                     <input id="token-input" class="mono" type="password" readonly value="" />
                     <button id="btn-toggle-token" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_show">Show</button>
                     <button id="btn-copy-token" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
-                    <button id="btn-regen-token" class="btn btn-danger-outline btn-sm" type="button" data-i18n="btn_regen">Regenerate</button>
                   </div>
-                  <div id="auth-status-note" class="helper-text muted"></div>
+                  <div id="auth-status-note" class="helper-text muted no-top"></div>
                 </div>
               </div>
             </div>
 
-            <div class="card compact-card">
-              <div class="card-header-inline">
-                <h2 data-i18n="lbl_snippets">Client Configs</h2>
-                <button id="btn-copy-snippet" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy_snippet">
-                  Copy Snippet
-                </button>
+            <div class="bezel compact">
+              <div class="bezel-core">
+                <div class="card-header-inline">
+                  <h2 data-i18n="lbl_snippets">Client Config Studio</h2>
+                  <button id="btn-copy-snippet" class="btn btn-primary btn-xs" type="button" data-i18n="btn_copy_snippet">Copy Snippet</button>
+                </div>
+
+                <!-- Live Auth Style Switcher -->
+                <div class="auth-strip" role="group" aria-label="Auth format">
+                  <button class="auth-pill-btn active" data-auth-style="bearer" type="button">Bearer</button>
+                  <button class="auth-pill-btn" data-auth-style="api_key" type="button">X-API-Key</button>
+                  <button class="auth-pill-btn" data-auth-style="basic" type="button">Basic</button>
+                  <button class="auth-pill-btn" data-auth-style="query" type="button">?api_key=</button>
+                </div>
+
+                <div class="snippet-tabs" role="tablist">
+                  <button class="chip active" data-snippet="cursor_json" type="button" data-i18n="snip_cursor">Cursor</button>
+                  <button class="chip" data-snippet="claude_remote_json" type="button" data-i18n="snip_claude">Claude HTTP</button>
+                  <button class="chip" data-snippet="vscode_json" type="button" data-i18n="snip_vscode">VS Code</button>
+                  <button class="chip" data-snippet="claude_code_cli" type="button" data-i18n="snip_claude_cli">Claude CLI</button>
+                  <button class="chip" data-snippet="codex_toml" type="button" data-i18n="snip_codex">Codex</button>
+                  <button class="chip" data-snippet="local_stdio_json" type="button" data-i18n="snip_stdio">--stdio</button>
+                  <button class="chip" data-snippet="plain_text" type="button" data-i18n="snip_plain">Text</button>
+                </div>
+                <pre id="snippet-preview" class="code-box mono"></pre>
               </div>
-              <div class="snippet-tabs" role="tablist">
-                <button class="chip active" data-snippet="plain_text" type="button" data-i18n="snip_plain">Plain Text</button>
-                <button class="chip" data-snippet="cursor_json" type="button" data-i18n="snip_cursor">Cursor</button>
-                <button class="chip" data-snippet="claude_remote_json" type="button" data-i18n="snip_claude">Claude HTTP</button>
-                <button class="chip" data-snippet="vscode_json" type="button" data-i18n="snip_vscode">VS Code</button>
-                <button class="chip" data-snippet="claude_code_cli" type="button" data-i18n="snip_claude_cli">Claude CLI</button>
-                <button class="chip" data-snippet="codex_toml" type="button" data-i18n="snip_codex">Codex TOML</button>
-                <button class="chip" data-snippet="local_stdio_json" type="button" data-i18n="snip_stdio">--stdio</button>
-              </div>
-              <pre id="snippet-preview" class="code-box mono"></pre>
             </div>
           </div>
         </section>
 
-        <!-- SETUP WIZARD -->
+        <!-- TAB 2: AUTH & KEYS VAULT -->
+        <section id="tab-auth" class="tab-panel">
+          <header class="page-header">
+            <div>
+              <div class="eyebrow mono" data-i18n="eyebrow_security">Security &amp; Access Control</div>
+              <h1 data-i18n="auth_tab_title">Auth &amp; API Keys</h1>
+              <p class="muted" data-i18n="auth_tab_subtitle">
+                Accept Bearer tokens, API Key headers, HTTP Basic, URL query keys, and scoped Read-Only keys simultaneously.
+              </p>
+            </div>
+          </header>
+
+          <div class="bezel">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <h2 data-i18n="lbl_default_auth_style">Default Auth Format for Snippets</h2>
+                <button id="btn-regen-token" class="btn btn-danger-outline btn-xs" type="button" data-i18n="btn_regen">Regenerate Master Token</button>
+              </div>
+              <div class="auth-style-grid">
+                <button class="style-card active" data-auth-style="bearer" type="button">
+                  <span class="style-card-title">Bearer Token</span>
+                  <span class="style-card-code mono">Authorization: Bearer ...</span>
+                  <span class="style-card-desc" data-i18n="style_bearer_desc">Standard OAuth/MCP clients</span>
+                </button>
+                <button class="style-card" data-auth-style="api_key" type="button">
+                  <span class="style-card-title">API Key Header</span>
+                  <span id="style-apikey-code" class="style-card-code mono">X-API-Key: ...</span>
+                  <span class="style-card-desc" data-i18n="style_apikey_desc">n8n, gateways, REST tools</span>
+                </button>
+                <button class="style-card" data-auth-style="basic" type="button">
+                  <span class="style-card-title">HTTP Basic</span>
+                  <span class="style-card-code mono">Authorization: Basic ...</span>
+                  <span class="style-card-desc" data-i18n="style_basic_desc">Legacy &amp; enterprise proxies</span>
+                </button>
+                <button class="style-card" data-auth-style="query" type="button">
+                  <span class="style-card-title">URL Query Key</span>
+                  <span class="style-card-code mono">/mcp?api_key=...</span>
+                  <span class="style-card-desc" data-i18n="style_query_desc">Webhooks without headers</span>
+                </button>
+              </div>
+
+              <div class="form-grid spacer-top" style="grid-template-columns: 1fr 1fr auto; align-items: end;">
+                <div class="field">
+                  <label for="auth-custom-header" data-i18n="lbl_custom_header">Custom Auth Header (optional)</label>
+                  <input id="auth-custom-header" class="mono" type="text" placeholder="X-Custom-Token" />
+                </div>
+                <div class="field" style="padding-bottom: 6px;">
+                  <label class="toggle-switch">
+                    <input id="auth-allow-query" type="checkbox" checked />
+                    <span class="toggle-track"></span>
+                    <span data-i18n="lbl_allow_query">Allow URL query tokens (?api_key= / ?token=)</span>
+                  </label>
+                </div>
+                <button id="btn-save-auth-opts" class="btn btn-primary" type="button" data-i18n="btn_apply">Apply</button>
+              </div>
+
+              <div class="spacer-top">
+                <span class="field-label" data-i18n="lbl_accepted_matrix">Currently Accepted by Server</span>
+                <div id="accepted-matrix" class="accepted-matrix"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SCOPED API KEYS VAULT -->
+          <div class="bezel">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <div>
+                  <h2 data-i18n="lbl_keys_vault">Scoped API Keys Vault</h2>
+                  <p class="muted small-label" data-i18n="keys_vault_desc">
+                    Issue separate keys per agent or app. Read-Only keys hide and block all destructive/exec tools automatically.
+                  </p>
+                </div>
+              </div>
+
+              <div class="key-create-bar spacer-top-sm">
+                <input id="new-key-name" type="text" data-i18n-placeholder="ph_new_key_name" placeholder="e.g. Claude Mobile, n8n Bot..." />
+                <select id="new-key-scope">
+                  <option value="full" data-i18n="scope_full">Full Access</option>
+                  <option value="readonly" data-i18n="scope_ro">Read-Only</option>
+                </select>
+                <button id="btn-create-key" class="btn btn-primary" type="button" data-i18n="btn_create_key">+ Create API Key</button>
+              </div>
+
+              <div id="keys-list" class="keys-list spacer-top"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: SETUP WIZARD -->
         <section id="tab-setup" class="tab-panel">
           <header class="page-header">
             <div>
+              <div class="eyebrow mono" data-i18n="eyebrow_network">Cloudflare Tunnel</div>
               <h1 data-i18n="setup_title">Setup Wizard</h1>
               <p class="muted" data-i18n="setup_subtitle">
-                Install cloudflared and configure a permanent Cloudflare Named Tunnel for your custom domain.
+                Install cloudflared and configure a permanent Named Tunnel for your custom domain.
               </p>
             </div>
-            <button id="btn-refresh-env" class="btn btn-secondary" type="button" data-i18n="btn_refresh">
-              Refresh
-            </button>
+            <button id="btn-refresh-env" class="btn btn-secondary" type="button" data-i18n="btn_refresh">Refresh</button>
           </header>
 
           <div class="env-grid">
-            <div class="card env-card">
-              <span class="env-name" data-i18n="env_cf">Cloudflare CLI</span>
-              <span id="env-cf-badge" class="stat-pill pill-stopped">&mdash;</span>
-            </div>
-            <div class="card env-card">
-              <span class="env-name" data-i18n="env_cert">Cloudflare Login</span>
-              <span id="env-cert-badge" class="stat-pill pill-stopped">&mdash;</span>
-            </div>
-            <div class="card env-card">
-              <span class="env-name" data-i18n="env_cfg">Domain Config</span>
-              <span id="env-cfg-badge" class="stat-pill pill-stopped">&mdash;</span>
-            </div>
-            <div class="card env-card">
-              <span class="env-name" data-i18n="env_admin">Windows Rights</span>
-              <span id="env-admin-badge" class="stat-pill pill-stopped">&mdash;</span>
+            <div class="metric-bezel"><div class="env-card-inner"><span class="env-name" data-i18n="env_cf">Cloudflare CLI</span><span id="env-cf-badge" class="stat-pill pill-stopped">&mdash;</span></div></div>
+            <div class="metric-bezel"><div class="env-card-inner"><span class="env-name" data-i18n="env_cert">Cloudflare Login</span><span id="env-cert-badge" class="stat-pill pill-stopped">&mdash;</span></div></div>
+            <div class="metric-bezel"><div class="env-card-inner"><span class="env-name" data-i18n="env_cfg">Domain Config</span><span id="env-cfg-badge" class="stat-pill pill-stopped">&mdash;</span></div></div>
+            <div class="metric-bezel"><div class="env-card-inner"><span class="env-name" data-i18n="env_admin">Windows Rights</span><span id="env-admin-badge" class="stat-pill pill-stopped">&mdash;</span></div></div>
+          </div>
+
+          <div class="bezel">
+            <div class="bezel-core">
+              <h2 data-i18n="setup_step1_title">Step 1: Install cloudflared</h2>
+              <p class="muted" data-i18n="setup_step1_desc">Installs silently via winget with direct HTTPS fallback into your app folder.</p>
+              <div id="cf-ready-row" class="cf-installed-row spacer-top-sm hidden">
+                <div class="cf-installed-info">
+                  <span class="cf-check" aria-hidden="true">&#10003;</span>
+                  <div>
+                    <div class="cf-ready-title" data-i18n="cf_installed_ok">cloudflared is installed and ready</div>
+                    <div id="env-cf-path" class="helper-text mono muted no-top"></div>
+                  </div>
+                </div>
+                <button id="btn-recheck-cf" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_reinstall_cf">Re-check</button>
+              </div>
+              <div id="cf-install-row" class="spacer-top-sm row-gap">
+                <button id="btn-install-cf" class="btn btn-primary" type="button" data-i18n="btn_install_cf">Install cloudflared</button>
+              </div>
             </div>
           </div>
 
-          <div class="card">
-            <h2 data-i18n="setup_step1_title">Step 1: Install cloudflared</h2>
-            <p class="muted" data-i18n="setup_step1_desc">
-              Uses winget silently (no flashing console window) with direct HTTPS fallback into your app folder.
-            </p>
-            <div id="cf-ready-row" class="cf-installed-row spacer-top-sm hidden">
-              <div class="cf-installed-info">
-                <span class="cf-check" aria-hidden="true">&#10003;</span>
-                <div>
-                  <div class="cf-ready-title" data-i18n="cf_installed_ok">cloudflared is installed and ready</div>
-                  <div id="env-cf-path" class="helper-text mono muted no-top"></div>
+          <div class="bezel">
+            <div class="bezel-core">
+              <h2 data-i18n="setup_step2_title">Step 2: Custom Domain Named Tunnel</h2>
+              <p class="muted" data-i18n="setup_step2_desc">Opens Cloudflare login, creates the tunnel, adds DNS CNAME, and saves single-port config.yml.</p>
+              <div class="form-grid spacer-top-sm">
+                <div class="field">
+                  <label for="wiz-hostname" data-i18n="lbl_hostname">Hostname</label>
+                  <input id="wiz-hostname" type="text" placeholder="mcp.example.com" />
+                </div>
+                <div class="field">
+                  <label for="wiz-tunnel-name" data-i18n="lbl_tunnel_name">Tunnel Name</label>
+                  <input id="wiz-tunnel-name" type="text" placeholder="universal-os-mcp" />
+                </div>
+                <div class="field">
+                  <label for="wiz-region" data-i18n="lbl_region">Cloudflare Region</label>
+                  <select id="wiz-region">
+                    <option value="us" selected>US</option>
+                    <option value="">Auto</option>
+                  </select>
                 </div>
               </div>
-              <button id="btn-recheck-cf" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_reinstall_cf">
-                Re-check
-              </button>
-            </div>
-            <div id="cf-install-row" class="spacer-top-sm row-gap">
-              <button id="btn-install-cf" class="btn btn-primary" type="button" data-i18n="btn_install_cf">
-                Install cloudflared
-              </button>
+              <div class="spacer-top-sm">
+                <button id="btn-run-wizard" class="btn btn-primary" type="button" data-i18n="btn_run_wizard">Run 4-Step Setup</button>
+              </div>
             </div>
           </div>
 
-          <div class="card">
-            <h2 data-i18n="setup_step2_title">Step 2: Custom Domain Named Tunnel</h2>
-            <p class="muted" data-i18n="setup_step2_desc">
-              Runs Cloudflare login (if cert.pem is missing), creates the tunnel, fetches token, adds DNS CNAME, and writes single-port config.yml.
-            </p>
-            <div class="form-grid spacer-top-sm">
-              <div class="field">
-                <label for="wiz-hostname" data-i18n="lbl_hostname">Hostname</label>
-                <input id="wiz-hostname" type="text" placeholder="mcp.example.com" />
+          <div class="bezel">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <h2 data-i18n="lbl_setup_log">Setup Log</h2>
+                <button id="btn-clear-setup-log" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear</button>
               </div>
-              <div class="field">
-                <label for="wiz-tunnel-name" data-i18n="lbl_tunnel_name">Tunnel Name</label>
-                <input id="wiz-tunnel-name" type="text" placeholder="universal-os-mcp" />
-              </div>
-              <div class="field">
-                <label for="wiz-region" data-i18n="lbl_region">Cloudflare Region</label>
-                <select id="wiz-region">
-                  <option value="us" selected>US</option>
-                  <option value="">Auto</option>
-                </select>
-              </div>
+              <div id="setup-log" class="log-box mono" role="log"></div>
             </div>
-            <div class="spacer-top-sm">
-              <button id="btn-run-wizard" class="btn btn-primary" type="button" data-i18n="btn_run_wizard">
-                Run 4-Step Setup
-              </button>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header-inline">
-              <h2 data-i18n="lbl_setup_log">Setup Log</h2>
-              <button id="btn-clear-setup-log" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear</button>
-            </div>
-            <div id="setup-log" class="log-box mono" role="log"></div>
           </div>
         </section>
 
-        <!-- LOGS & AUDIT -->
+        <!-- TAB 4: LOGS & AUDIT -->
         <section id="tab-logs" class="tab-panel">
           <header class="page-header">
             <div>
+              <div class="eyebrow mono" data-i18n="eyebrow_obs">Observability</div>
               <h1 data-i18n="logs_title">Logs &amp; Tool Audit</h1>
-              <p class="muted" data-i18n="logs_subtitle">
-                Inspect live server/tunnel output and recent MCP tool calls recorded in SQLite.
-              </p>
+              <p class="muted" data-i18n="logs_subtitle">Live server/tunnel events and tool invocation history from SQLite.</p>
             </div>
-            <div class="segmented">
+            <div class="segmented" style="width: 280px;">
               <button id="subtab-live-btn" class="seg-btn active" type="button" data-i18n="subtab_live">Live Logs</button>
-              <button id="subtab-audit-btn" class="seg-btn" type="button" data-i18n="subtab_audit">Tool Audit Log</button>
+              <button id="subtab-audit-btn" class="seg-btn" type="button" data-i18n="subtab_audit">Tool Audit</button>
             </div>
           </header>
 
-          <div id="subtab-live" class="card">
-            <div class="card-header-inline">
-              <h2 data-i18n="lbl_live_logs">Events &amp; Logs</h2>
-              <div class="row-gap wrap-gap">
-                <input id="log-search" class="filter-input" type="text" data-i18n-placeholder="ph_log_search" placeholder="Search logs..." />
-                <label class="log-filter-label">
-                  <input id="chk-raw-logs" type="checkbox" />
-                  <span data-i18n="lbl_raw_logs">Show raw cloudflared logs</span>
-                </label>
-                <button id="btn-copy-logs" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
-                <button id="btn-clear-logs" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear View</button>
+          <div id="subtab-live" class="bezel">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <h2 data-i18n="lbl_live_logs">Events &amp; Logs</h2>
+                <div class="row-gap wrap-gap">
+                  <input id="log-search" class="filter-input" type="text" data-i18n-placeholder="ph_log_search" placeholder="Search logs..." />
+                  <label class="log-filter-label">
+                    <input id="chk-raw-logs" type="checkbox" />
+                    <span data-i18n="lbl_raw_logs">Show raw cloudflared logs</span>
+                  </label>
+                  <button id="btn-copy-logs" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
+                  <button id="btn-clear-logs" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear View</button>
+                </div>
               </div>
+              <div id="live-log-box" class="log-box log-box-tall mono" role="log"></div>
             </div>
-            <div id="live-log-box" class="log-box log-box-tall mono" role="log"></div>
           </div>
 
-          <div id="subtab-audit" class="card hidden">
-            <div class="card-header-inline">
-              <h2 data-i18n="lbl_audit_logs">Recent Tool Calls (SQLite)</h2>
-              <div class="row-gap wrap-gap">
-                <input id="audit-search" class="filter-input" type="text" data-i18n-placeholder="ph_audit_search" placeholder="Filter tool / summary..." />
-                <select id="audit-group" class="filter-select">
-                  <option value="" data-i18n="filter_all_groups">All groups</option>
-                </select>
-                <label class="log-filter-label">
-                  <input id="audit-errors-only" type="checkbox" />
-                  <span data-i18n="filter_errors_only">Errors only</span>
-                </label>
-                <button id="btn-export-audit-json" class="btn btn-ghost btn-sm" type="button">JSON</button>
-                <button id="btn-export-audit-csv" class="btn btn-ghost btn-sm" type="button">CSV</button>
-                <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_refresh">Refresh</button>
+          <div id="subtab-audit" class="bezel hidden">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <h2 data-i18n="lbl_audit_logs">Recent Tool Calls (SQLite)</h2>
+                <div class="row-gap wrap-gap">
+                  <input id="audit-search" class="filter-input" type="text" data-i18n-placeholder="ph_audit_search" placeholder="Filter tool / summary..." />
+                  <select id="audit-group" class="filter-select">
+                    <option value="" data-i18n="filter_all_groups">All groups</option>
+                  </select>
+                  <label class="log-filter-label">
+                    <input id="audit-errors-only" type="checkbox" />
+                    <span data-i18n="filter_errors_only">Errors only</span>
+                  </label>
+                  <button id="btn-export-audit-json" class="btn btn-ghost btn-sm" type="button">JSON</button>
+                  <button id="btn-export-audit-csv" class="btn btn-ghost btn-sm" type="button">CSV</button>
+                  <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_refresh">Refresh</button>
+                </div>
               </div>
-            </div>
-            <div class="table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th data-i18n="col_time">Time</th>
-                    <th data-i18n="col_tool">Tool</th>
-                    <th data-i18n="col_group">Group</th>
-                    <th data-i18n="col_ms">ms</th>
-                    <th data-i18n="col_status">Status</th>
-                    <th data-i18n="col_summary">Summary</th>
-                  </tr>
-                </thead>
-                <tbody id="audit-tbody"></tbody>
-              </table>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="col_time">Time</th>
+                      <th data-i18n="col_tool">Tool</th>
+                      <th data-i18n="col_group">Group</th>
+                      <th data-i18n="col_ms">ms</th>
+                      <th data-i18n="col_status">Status</th>
+                      <th data-i18n="col_summary">Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- SETTINGS -->
+        <!-- TAB 5: SETTINGS -->
         <section id="tab-settings" class="tab-panel">
           <header class="page-header">
             <div>
+              <div class="eyebrow mono" data-i18n="eyebrow_cfg">Configuration</div>
               <h1 data-i18n="settings_title">Settings</h1>
-              <p class="muted" data-i18n="settings_subtitle">
-                Configure tool groups to save LLM context, network/tunnel defaults, and resource limits.
-              </p>
+              <p class="muted" data-i18n="settings_subtitle">Toggle tool groups to save LLM context, adjust tunnel defaults, and limits.</p>
             </div>
             <div class="header-actions">
-              <button id="btn-check-updates" class="btn btn-secondary" type="button" data-i18n="btn_check_updates">
-                Check Updates
-              </button>
-              <button id="btn-open-data-dir" class="btn btn-secondary" type="button" data-i18n="btn_open_dir">
-                Open Data Folder
-              </button>
-              <button id="btn-save-settings" class="btn btn-primary" type="button" data-i18n="btn_save">
-                Save Settings
-              </button>
+              <button id="btn-check-updates" class="btn btn-secondary" type="button" data-i18n="btn_check_updates">Check Updates</button>
+              <button id="btn-open-data-dir" class="btn btn-secondary" type="button" data-i18n="btn_open_dir">Data Folder</button>
+              <button id="btn-save-settings" class="btn btn-primary" type="button" data-i18n="btn_save">Save Settings</button>
             </div>
           </header>
 
-          <div class="card">
-            <div class="card-header-inline">
-              <h2 data-i18n="lbl_tool_groups">Tool Groups (LLM Context Control)</h2>
-              <div class="row-gap wrap-gap">
-                <span class="muted small-label" data-i18n="lbl_presets">Presets:</span>
-                <button class="chip preset-btn" data-preset="minimal" type="button" data-i18n="preset_minimal">Minimal</button>
-                <button class="chip preset-btn" data-preset="dev" type="button" data-i18n="preset_dev">Dev &amp; Files</button>
-                <button class="chip preset-btn" data-preset="browser" type="button" data-i18n="preset_browser">Browser</button>
-                <button class="chip preset-btn" data-preset="all" type="button" data-i18n="preset_all">All</button>
+          <div class="bezel">
+            <div class="bezel-core">
+              <div class="card-header-inline">
+                <h2 data-i18n="lbl_tool_groups">Tool Groups (LLM Context Control)</h2>
+                <div class="row-gap wrap-gap">
+                  <span class="muted small-label" data-i18n="lbl_presets">Presets:</span>
+                  <button class="chip preset-btn" data-preset="minimal" type="button" data-i18n="preset_minimal">Minimal</button>
+                  <button class="chip preset-btn" data-preset="dev" type="button" data-i18n="preset_dev">Dev &amp; Files</button>
+                  <button class="chip preset-btn" data-preset="browser" type="button" data-i18n="preset_browser">Browser</button>
+                  <button class="chip preset-btn" data-preset="all" type="button" data-i18n="preset_all">All</button>
+                </div>
               </div>
-            </div>
-            <p class="muted" data-i18n="tool_groups_desc">
-              Disable groups you do not need to shrink the MCP tool schema sent to the model. Changes apply immediately.
-            </p>
-            <div id="tool-groups-grid" class="groups-grid spacer-top-sm"></div>
-          </div>
-
-          <div class="card">
-            <h2 data-i18n="lbl_server_tunnel">Server &amp; Tunnel</h2>
-            <div class="form-grid spacer-top-sm">
-              <div class="field">
-                <label for="cfg-port" data-i18n="lbl_port">Local Port (127.0.0.1)</label>
-                <input id="cfg-port" type="number" min="1" max="65535" />
-              </div>
-              <div class="field">
-                <label for="cfg-mode" data-i18n="mode_label">Connection Mode</label>
-                <select id="cfg-mode">
-                  <option value="quick">quick</option>
-                  <option value="custom">custom</option>
-                  <option value="local">local</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="cfg-protocol" data-i18n="lbl_protocol">Cloudflare Protocol</label>
-                <select id="cfg-protocol">
-                  <option value="http2">http2</option>
-                  <option value="quic">quic</option>
-                  <option value="auto">auto</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="cfg-region" data-i18n="lbl_region">Cloudflare Region</label>
-                <select id="cfg-region">
-                  <option value="us" selected>US</option>
-                  <option value="">Auto</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="cfg-hostname" data-i18n="lbl_hostname">Custom Hostname</label>
-                <input id="cfg-hostname" type="text" placeholder="mcp.example.com" />
-              </div>
-              <div class="field">
-                <label for="cfg-tunnel-name" data-i18n="lbl_tunnel_name">Tunnel Name</label>
-                <input id="cfg-tunnel-name" type="text" placeholder="universal-os-mcp" />
-              </div>
-            </div>
-
-            <div class="switches-grid spacer-top">
-              <label class="toggle-switch">
-                <input id="cfg-auth-enabled" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_auth_enabled">Require Bearer Token Auth</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-read-only" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_read_only">Read-Only Mode (block edits/commands)</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-auto-restart" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_auto_restart">Auto-restart Tunnel</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-auto-start-server" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_auto_start_server">Auto-start Server on Launch</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-autostart" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_autostart">Launch on Windows Sign-In</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-start-minimized" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_start_minimized">Start Minimized in Tray on Sign-In</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-auto-check-updates" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_auto_check_updates">Auto-check Updates on Launch</span>
-              </label>
-              <label class="toggle-switch">
-                <input id="cfg-minimize-tray" type="checkbox" />
-                <span class="toggle-track"></span>
-                <span data-i18n="lbl_minimize_tray">Minimize to Tray on Close (X)</span>
-              </label>
+              <p class="muted" data-i18n="tool_groups_desc">Disable groups you do not need to shrink the MCP tool schema sent to the model.</p>
+              <div id="tool-groups-grid" class="groups-grid spacer-top-sm"></div>
             </div>
           </div>
 
-          <div class="card">
-            <h2 data-i18n="lbl_limits">Vision &amp; Browser Limits</h2>
-            <div class="form-grid spacer-top-sm">
-              <div class="field">
-                <label for="cfg-vision-mb" data-i18n="lbl_vision_mb">Vision LRU Limit (MB)</label>
-                <input id="cfg-vision-mb" type="number" min="4" max="1024" />
+          <div class="bezel">
+            <div class="bezel-core">
+              <h2 data-i18n="lbl_server_tunnel">Server &amp; Tunnel</h2>
+              <div class="form-grid spacer-top-sm">
+                <div class="field">
+                  <label for="cfg-port" data-i18n="lbl_port">Local Port (127.0.0.1)</label>
+                  <input id="cfg-port" type="number" min="1" max="65535" />
+                </div>
+                <div class="field">
+                  <label for="cfg-mode" data-i18n="mode_label">Connection Mode</label>
+                  <select id="cfg-mode">
+                    <option value="quick">quick</option>
+                    <option value="custom">custom</option>
+                    <option value="local">local</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-protocol" data-i18n="lbl_protocol">Cloudflare Protocol</label>
+                  <select id="cfg-protocol">
+                    <option value="http2">http2</option>
+                    <option value="quic">quic</option>
+                    <option value="auto">auto</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-region" data-i18n="lbl_region">Cloudflare Region</label>
+                  <select id="cfg-region">
+                    <option value="us" selected>US</option>
+                    <option value="">Auto</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cfg-hostname" data-i18n="lbl_hostname">Custom Hostname</label>
+                  <input id="cfg-hostname" type="text" placeholder="mcp.example.com" />
+                </div>
+                <div class="field">
+                  <label for="cfg-tunnel-name" data-i18n="lbl_tunnel_name">Tunnel Name</label>
+                  <input id="cfg-tunnel-name" type="text" placeholder="universal-os-mcp" />
+                </div>
               </div>
-              <div class="field">
-                <label for="cfg-vision-ttl" data-i18n="lbl_vision_ttl">Vision TTL (sec)</label>
-                <input id="cfg-vision-ttl" type="number" min="30" max="3600" />
-              </div>
-              <div class="field">
-                <label for="cfg-ax-nodes" data-i18n="lbl_ax_nodes">Browser AX Max Nodes</label>
-                <input id="cfg-ax-nodes" type="number" min="50" max="2000" />
-              </div>
-              <div class="field">
-                <label for="cfg-jpeg-q" data-i18n="lbl_jpeg_q">Browser JPEG Quality</label>
-                <input id="cfg-jpeg-q" type="number" min="30" max="100" />
-              </div>
-              <div class="field">
-                <label for="cfg-idle-secs" data-i18n="lbl_idle_secs">Browser Idle Timeout (sec)</label>
-                <input id="cfg-idle-secs" type="number" min="0" max="7200" />
+
+              <div class="switches-grid spacer-top">
+                <label class="toggle-switch">
+                  <input id="cfg-auth-enabled" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_auth_enabled">Require Auth (Bearer / API Key)</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-read-only" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_read_only">Read-Only Mode (block edits/commands)</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-auto-restart" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_auto_restart">Auto-restart Tunnel</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-auto-start-server" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_auto_start_server">Auto-start Server on Launch</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-autostart" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_autostart">Launch on Windows Sign-In</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-start-minimized" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_start_minimized">Start Minimized in Tray on Sign-In</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-auto-check-updates" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_auto_check_updates">Auto-check Updates on Launch</span>
+                </label>
+                <label class="toggle-switch">
+                  <input id="cfg-minimize-tray" type="checkbox" />
+                  <span class="toggle-track"></span>
+                  <span data-i18n="lbl_minimize_tray">Minimize to Tray on Close (X)</span>
+                </label>
               </div>
             </div>
-            <div id="data-dir-path" class="helper-text mono muted spacer-top-sm"></div>
+          </div>
+
+          <div class="bezel">
+            <div class="bezel-core">
+              <h2 data-i18n="lbl_limits">Vision &amp; Browser Limits</h2>
+              <div class="form-grid spacer-top-sm">
+                <div class="field">
+                  <label for="cfg-vision-mb" data-i18n="lbl_vision_mb">Vision LRU Limit (MB)</label>
+                  <input id="cfg-vision-mb" type="number" min="4" max="1024" />
+                </div>
+                <div class="field">
+                  <label for="cfg-vision-ttl" data-i18n="lbl_vision_ttl">Vision TTL (sec)</label>
+                  <input id="cfg-vision-ttl" type="number" min="30" max="3600" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ax-nodes" data-i18n="lbl_ax_nodes">Browser AX Max Nodes</label>
+                  <input id="cfg-ax-nodes" type="number" min="50" max="2000" />
+                </div>
+                <div class="field">
+                  <label for="cfg-jpeg-q" data-i18n="lbl_jpeg_q">Browser JPEG Quality</label>
+                  <input id="cfg-jpeg-q" type="number" min="30" max="100" />
+                </div>
+                <div class="field">
+                  <label for="cfg-idle-secs" data-i18n="lbl_idle_secs">Browser Idle Timeout (sec)</label>
+                  <input id="cfg-idle-secs" type="number" min="0" max="7200" />
+                </div>
+              </div>
+              <div id="data-dir-path" class="helper-text mono muted spacer-top-sm"></div>
+            </div>
           </div>
         </section>
       </main>

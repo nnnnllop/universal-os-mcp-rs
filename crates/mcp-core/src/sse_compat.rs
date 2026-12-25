@@ -8,8 +8,8 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Extension, Query, State};
+use axum::http::{StatusCode, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::stream::Stream;
@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
 
+use crate::auth::{AuthMatch, extract_query_auth_pair};
 use crate::handler::UniversalMcpHandler;
 
 type SessionWriter = Arc<Mutex<tokio::io::WriteHalf<DuplexStream>>>;
@@ -47,6 +48,8 @@ pub struct SessionQuery {
 
 pub async fn handle_sse(
     State(state): State<SseCompatState>,
+    auth_match: Option<Extension<AuthMatch>>,
+    uri: Uri,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let session_id = Uuid::new_v4().to_string();
     let (client_io, server_io) = tokio::io::duplex(256 * 1024);
@@ -59,13 +62,21 @@ pub async fn handle_sse(
         .await
         .insert(session_id.clone(), writer);
 
+    let endpoint_url = match extract_query_auth_pair(uri.query()) {
+        Some((k, v)) => format!("/messages/?session_id={session_id}&{k}={v}"),
+        None => format!("/messages/?session_id={session_id}"),
+    };
+
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
-    let endpoint_event = Event::default()
-        .event("endpoint")
-        .data(format!("/messages/?session_id={session_id}"));
+    let endpoint_event = Event::default().event("endpoint").data(endpoint_url);
     let _ = tx.send(Ok(endpoint_event)).await;
 
-    let handler = state.handler.clone();
+    let forced_ro = auth_match.is_some_and(|m| m.0.read_only);
+    let handler = if forced_ro {
+        state.handler.with_forced_read_only(true)
+    } else {
+        state.handler.clone()
+    };
     let sessions_cleanup = Arc::clone(&state.sessions);
     let sid_cleanup = session_id.clone();
 
@@ -82,14 +93,24 @@ pub async fn handle_sse(
         });
 
         let mut lines = BufReader::new(client_read).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let evt = Event::default().event("message").data(trimmed);
-            if tx.send(Ok(evt)).await.is_err() {
-                break;
+        loop {
+            tokio::select! {
+                _ = tx.closed() => break,
+                res = lines.next_line() => {
+                    match res {
+                        Ok(Some(line)) => {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            let evt = Event::default().event("message").data(trimmed);
+                            if tx.send(Ok(evt)).await.is_err() {
+                                break;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
             }
         }
 

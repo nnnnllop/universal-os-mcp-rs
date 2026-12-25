@@ -151,6 +151,24 @@ fn default_theme() -> String {
     "dark".to_string()
 }
 
+fn default_auth_style() -> String {
+    "bearer".to_string()
+}
+
+/// Scoped API key entry stored in `config.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiKeyEntry {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub created_at: String,
+}
+
 /// Root persistent configuration saved in `%LOCALAPPDATA%\UniversalOSMCP\config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -161,6 +179,14 @@ pub struct AppConfig {
     pub mode: String,
     pub port: u16,
     pub auth_enabled: bool,
+    #[serde(default = "default_auth_style")]
+    pub auth_style: String,
+    #[serde(default = "default_true")]
+    pub allow_query_token: bool,
+    #[serde(default)]
+    pub custom_auth_header: String,
+    #[serde(default)]
+    pub api_keys: Vec<ApiKeyEntry>,
     pub hostname: String,
     pub tunnel_name: String,
     pub cf_protocol: String,
@@ -190,6 +216,10 @@ impl Default for AppConfig {
             mode: "quick".to_string(),
             port: 8000,
             auth_enabled: true,
+            auth_style: default_auth_style(),
+            allow_query_token: true,
+            custom_auth_header: String::new(),
+            api_keys: Vec::new(),
             hostname: String::new(),
             tunnel_name: "universal-os-mcp".to_string(),
             cf_protocol: "http2".to_string(),
@@ -313,6 +343,12 @@ pub fn load_config(paths: &AppPaths) -> AppConfig {
     if cfg.theme != "dark" && cfg.theme != "light" {
         cfg.theme = "dark".to_string();
     }
+    if !matches!(
+        cfg.auth_style.as_str(),
+        "bearer" | "api_key" | "basic" | "query"
+    ) {
+        cfg.auth_style = "bearer".to_string();
+    }
     if cfg.vision_max_memory_mb == 0 {
         cfg.vision_max_memory_mb = 64;
     }
@@ -331,6 +367,11 @@ pub fn generate_hex_token(byte_len: usize) -> String {
     let mut buf = vec![0u8; byte_len];
     rand::rng().fill_bytes(&mut buf);
     hex::encode(buf)
+}
+
+/// Generate a prefixed 192-bit API key (`uos_<48 hex chars>`).
+pub fn generate_api_key() -> String {
+    format!("uos_{}", generate_hex_token(24))
 }
 
 pub fn get_or_create_token(paths: &AppPaths) -> Result<String> {

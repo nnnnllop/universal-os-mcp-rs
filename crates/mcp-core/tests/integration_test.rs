@@ -560,6 +560,191 @@ async fn mcp_host_guard_allows_trycloudflare_and_blocks_evil_host() {
 }
 
 #[tokio::test]
+async fn multi_method_auth_and_scoped_read_only_api_key() {
+    use base64::Engine as _;
+    use mcp_core::config::ApiKeyEntry;
+
+    let td = tempfile::tempdir().expect("tempdir");
+    let (ctx, handler) = make_test_server(td.path(), None);
+    let master = "master-token-999";
+    let ro_key = "uos_readonly_bot_key";
+    let mut auth_state = AuthState::new(true, master);
+    auth_state.custom_header = "x-custom-secret".to_string();
+    auth_state.allow_query_token = true;
+    auth_state.api_keys.push(ApiKeyEntry {
+        id: "ro-1".to_string(),
+        name: "ReadOnlyBot".to_string(),
+        key: ro_key.to_string(),
+        read_only: true,
+        enabled: true,
+        created_at: "2026-12-25".to_string(),
+    });
+    let auth = Arc::new(RwLock::new(auth_state));
+    let vision = Arc::clone(&ctx.vision);
+
+    let listener = bind_localhost(0).await.expect("bind localhost");
+    let addr = listener.local_addr().expect("local_addr");
+    let base = format!("http://{addr}");
+    let shutdown = CancellationToken::new();
+    let srv_task = tokio::spawn({
+        let ct = shutdown.clone();
+        async move {
+            let _ = serve_http(
+                HttpServerState {
+                    handler,
+                    auth,
+                    vision,
+                },
+                listener,
+                ct,
+            )
+            .await;
+        }
+    });
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("client");
+    let init_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "multi-auth-test", "version": "1.0" }
+        }
+    });
+
+    // Test every auth header/scheme + query param succeeds on /mcp initialize
+    let basic_val = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("mcp:{master}"))
+    );
+    let auth_cases: Vec<(&str, Option<(&str, String)>)> = vec![
+        ("/mcp", Some(("X-API-Key", master.to_string()))),
+        ("/mcp", Some(("Api-Key", master.to_string()))),
+        ("/mcp", Some(("Authorization", format!("ApiKey {master}")))),
+        ("/mcp", Some(("Authorization", basic_val))),
+        ("/mcp", Some(("X-Custom-Secret", master.to_string()))),
+        ("/mcp?api_key=master-token-999", None),
+    ];
+    for (path, hdr) in auth_cases {
+        let mut req = client
+            .post(format!("{base}{path}"))
+            .header("Accept", "application/json")
+            .json(&init_req);
+        if let Some((k, v)) = hdr {
+            req = req.header(k, v);
+        }
+        let resp = req.send().await.expect("auth case send");
+        assert_eq!(resp.status().as_u16(), 200, "failed auth case path={path}");
+    }
+
+    // Query token works end-to-end on legacy SSE -> /messages/?session_id=...&api_key=...
+    let sse_resp = client
+        .get(format!("{base}/sse?api_key={master}"))
+        .send()
+        .await
+        .expect("sse query connect");
+    assert_eq!(sse_resp.status().as_u16(), 200);
+    let mut stream = sse_resp.bytes_stream();
+    let mut buf = String::new();
+    let mut endpoint = None;
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(5), stream.next())
+        .await
+        .expect("sse timeout")
+    {
+        buf.push_str(&String::from_utf8_lossy(&chunk.expect("chunk")));
+        if let Some(line) = buf.lines().find(|l| l.starts_with("data:")) {
+            endpoint = Some(line.trim_start_matches("data:").trim().to_string());
+            break;
+        }
+    }
+    let endpoint = endpoint.expect("endpoint");
+    assert!(
+        endpoint.contains("api_key="),
+        "endpoint should preserve query auth: {endpoint}"
+    );
+    let post_res = client
+        .post(format!("{base}{endpoint}"))
+        .json(&init_req)
+        .send()
+        .await
+        .expect("sse query post");
+    assert_eq!(post_res.status().as_u16(), 202);
+
+    // Scoped Read-Only API key only sees read-only tools and is blocked from write_file
+    let ro_init = client
+        .post(format!("{base}/mcp"))
+        .header("X-API-Key", ro_key)
+        .header("Accept", "application/json")
+        .json(&init_req)
+        .send()
+        .await
+        .expect("ro init");
+    assert_eq!(ro_init.status().as_u16(), 200);
+    let ro_sid = ro_init
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_string();
+    let _ = client
+        .post(format!("{base}/mcp"))
+        .header("X-API-Key", ro_key)
+        .header("mcp-session-id", &ro_sid)
+        .header("Accept", "application/json")
+        .json(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+        .send()
+        .await;
+    let ro_tools_text = client
+        .post(format!("{base}/mcp"))
+        .header("X-API-Key", ro_key)
+        .header("mcp-session-id", &ro_sid)
+        .header("Accept", "application/json")
+        .json(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }))
+        .send()
+        .await
+        .expect("ro tools")
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        !ro_tools_text.contains("\"write_file\""),
+        "RO key must not list write_file"
+    );
+    assert!(ro_tools_text.contains("\"ping\""), "RO key must list ping");
+
+    let ro_call_text = client
+        .post(format!("{base}/mcp"))
+        .header("X-API-Key", ro_key)
+        .header("mcp-session-id", &ro_sid)
+        .header("Accept", "application/json")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "write_file", "arguments": { "path": "nope.txt", "content": "x" } }
+        }))
+        .send()
+        .await
+        .expect("ro call")
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        ro_call_text.contains("isError\":true") && ro_call_text.contains("Read-Only"),
+        "RO key must block write_file: {ro_call_text}"
+    );
+
+    drop(stream);
+    shutdown.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(3), srv_task).await;
+}
+
+#[tokio::test]
 async fn read_only_mode_filters_and_blocks_mutating_tools() {
     let td = tempfile::tempdir().expect("tempdir");
     let cfg = AppConfig {

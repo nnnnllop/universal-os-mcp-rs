@@ -7,8 +7,9 @@ use mcp_core::config::AppPaths;
 use serde_json::Value;
 use tunnel_mgr::{
     DEFAULT_LOG_RING_CAP, LineAction, LogRingBuffer, TunnelLineState, TunnelLogEntry, TunnelStatus,
-    TunnelSupervisor, build_client_configs, build_tunnel_config, decode_tunnel_token,
-    extract_quick_tunnel_url, find_cloudflared, process_cf_line, write_quick_tunnel_config,
+    TunnelSupervisor, build_client_configs, build_client_configs_with_auth, build_tunnel_config,
+    decode_tunnel_token, extract_quick_tunnel_url, find_cloudflared, process_cf_line,
+    write_quick_tunnel_config,
 };
 use win_sys::JobObjectGuard;
 
@@ -348,6 +349,77 @@ fn connectivity_precheck_info_lines_do_not_error_or_fallback() {
         );
         assert!(!st.fallback_to_us_triggered);
     }
+}
+
+#[test]
+fn auth_style_snippets_generate_api_key_basic_and_query() {
+    let exe = Path::new(r"C:\Apps\universal-os-mcp.exe");
+
+    let api_key = build_client_configs_with_auth(
+        "https://mcp.example.com",
+        "uos_secret",
+        true,
+        "api_key",
+        "",
+        Some(exe),
+    );
+    let ak_cursor: Value = serde_json::from_str(&api_key.cursor_json).unwrap();
+    assert_eq!(
+        ak_cursor["mcpServers"]["universal-os-mcp"]["headers"]["X-API-Key"],
+        "uos_secret"
+    );
+    assert!(api_key.claude_code_cli.contains("X-API-Key: uos_secret"));
+
+    let custom = build_client_configs_with_auth(
+        "https://mcp.example.com",
+        "uos_secret",
+        true,
+        "api_key",
+        "X-My-Token",
+        Some(exe),
+    );
+    let c_vs: Value = serde_json::from_str(&custom.vscode_json).unwrap();
+    assert_eq!(
+        c_vs["servers"]["universal-os-mcp"]["headers"]["X-My-Token"],
+        "uos_secret"
+    );
+
+    let basic = build_client_configs_with_auth(
+        "https://mcp.example.com",
+        "uos_secret",
+        true,
+        "basic",
+        "",
+        Some(exe),
+    );
+    let b_claude: Value = serde_json::from_str(&basic.claude_remote_json).unwrap();
+    let hdr = b_claude["mcpServers"]["universal-os-mcp"]["headers"]["Authorization"]
+        .as_str()
+        .unwrap();
+    assert!(hdr.starts_with("Basic "));
+
+    let query = build_client_configs_with_auth(
+        "https://mcp.example.com",
+        "uos_secret",
+        true,
+        "query",
+        "",
+        Some(exe),
+    );
+    assert_eq!(
+        query.mcp_url,
+        "https://mcp.example.com/mcp?api_key=uos_secret"
+    );
+    assert_eq!(
+        query.sse_url,
+        "https://mcp.example.com/sse?api_key=uos_secret"
+    );
+    let q_cursor: Value = serde_json::from_str(&query.cursor_json).unwrap();
+    assert!(
+        q_cursor["mcpServers"]["universal-os-mcp"]
+            .get("headers")
+            .is_none()
+    );
 }
 
 #[tokio::test]

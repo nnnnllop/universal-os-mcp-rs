@@ -11,8 +11,9 @@ use browser_cdp::BrowserState;
 use chrono::Utc;
 use mcp_core::auth::AuthState;
 use mcp_core::config::{
-    APP_VERSION, AppConfig, AppPaths, atomic_write, get_or_create_token, load_config,
-    regenerate_token, resolve_public_base_url, save_config,
+    APP_VERSION, ApiKeyEntry, AppConfig, AppPaths, atomic_write, generate_api_key,
+    generate_hex_token, get_or_create_token, load_config, regenerate_token,
+    resolve_public_base_url, save_config,
 };
 use mcp_core::handler::UniversalMcpHandler;
 use mcp_core::registry::{ToolContext, ToolRegistry};
@@ -25,7 +26,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tunnel_mgr::{
     ClientConfigSnippets, DEFAULT_LOG_RING_CAP, LogRingBuffer, TunnelLaunchConfig, TunnelLogEntry,
-    TunnelStatus, TunnelSupervisor, build_client_configs, cf_dir, find_cloudflared,
+    TunnelStatus, TunnelSupervisor, build_client_configs_with_auth, cf_dir, find_cloudflared,
 };
 use win_sys::WinSysState;
 use win_ui::WinUiState;
@@ -91,7 +92,7 @@ impl AppRuntime {
         paths.ensure_dirs()?;
         let cfg = config_override.unwrap_or_else(|| load_config(&paths));
         let token = get_or_create_token(&paths)?;
-        let auth = Arc::new(RwLock::new(AuthState::new(cfg.auth_enabled, token)));
+        let auth = Arc::new(RwLock::new(AuthState::from_config(&cfg, token)));
         let vision = Arc::new(VisionStore::from_mb(
             cfg.vision_max_memory_mb,
             cfg.vision_ttl_secs,
@@ -342,12 +343,19 @@ impl AppRuntime {
         }
         next.browser_jpeg_quality = next.browser_jpeg_quality.clamp(30, 100);
 
+        if !matches!(
+            next.auth_style.as_str(),
+            "bearer" | "api_key" | "basic" | "query"
+        ) {
+            next.auth_style = "bearer".to_string();
+        }
+        next.custom_auth_header = next.custom_auth_header.trim().to_string();
         save_config(&self.paths, &next)?;
         if let Ok(mut g) = self.ctx.config.write() {
             *g = next.clone();
         }
         if let Ok(mut a) = self.auth.write() {
-            a.enabled = next.auth_enabled;
+            a.sync_from_config(&next);
         }
         if prev.start_minimized_on_autostart != next.start_minimized_on_autostart
             && crate::autostart::is_autostart_enabled()
@@ -458,6 +466,154 @@ impl AppRuntime {
         Ok(path)
     }
 
+    /// Persist preferred auth format used in generated client snippets (`bearer`, `api_key`, `basic`, `query`).
+    pub fn set_auth_style(&self, style: &str) -> Result<()> {
+        let normalized = style.trim().to_ascii_lowercase();
+        if !matches!(
+            normalized.as_str(),
+            "bearer" | "api_key" | "basic" | "query"
+        ) {
+            bail!("Invalid auth_style '{style}'. Expected bearer, api_key, basic, or query.");
+        }
+        let mut cfg = self.config_snapshot();
+        cfg.auth_style = normalized;
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            g.auth_style = cfg.auth_style.clone();
+        }
+        Ok(())
+    }
+
+    /// Update advanced authentication options (`allow_query_token`, `custom_auth_header`).
+    pub fn set_auth_options(
+        &self,
+        allow_query_token: bool,
+        custom_auth_header: &str,
+    ) -> Result<()> {
+        let mut cfg = self.config_snapshot();
+        cfg.allow_query_token = allow_query_token;
+        let cleaned = custom_auth_header.trim();
+        if !cleaned.is_empty()
+            && !cleaned
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            bail!("Custom header name may only contain letters, digits, '-' and '_'.");
+        }
+        cfg.custom_auth_header = cleaned.to_string();
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            *g = cfg.clone();
+        }
+        if let Ok(mut a) = self.auth.write() {
+            a.sync_from_config(&cfg);
+        }
+        let msg = if cfg.language == "ru" {
+            "Параметры авторизации сохранены и применены."
+        } else {
+            "Authentication options saved and applied."
+        };
+        self.push_app_log("security", msg);
+        Ok(())
+    }
+
+    /// Create a new scoped API key (`uos_...`) and persist it in `config.json`.
+    pub fn create_api_key(&self, name: &str, read_only: bool) -> Result<ApiKeyEntry> {
+        let clean_name = name.trim();
+        if clean_name.is_empty() {
+            bail!("API key name cannot be empty.");
+        }
+        let entry = ApiKeyEntry {
+            id: generate_hex_token(8),
+            name: clean_name.chars().take(60).collect(),
+            key: generate_api_key(),
+            read_only,
+            enabled: true,
+            created_at: Utc::now().format("%Y-%m-%d %H:%M").to_string(),
+        };
+        let mut cfg = self.config_snapshot();
+        cfg.api_keys.push(entry.clone());
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            *g = cfg.clone();
+        }
+        if let Ok(mut a) = self.auth.write() {
+            a.sync_from_config(&cfg);
+        }
+        let msg = if cfg.language == "ru" {
+            format!(
+                "Создан API-ключ «{}» ({}).",
+                entry.name,
+                if read_only {
+                    "только чтение"
+                } else {
+                    "полный доступ"
+                }
+            )
+        } else {
+            format!(
+                "Created API key '{}' ({}).",
+                entry.name,
+                if read_only {
+                    "read-only"
+                } else {
+                    "full access"
+                }
+            )
+        };
+        self.push_app_log("security", msg);
+        Ok(entry)
+    }
+
+    /// Enable or disable an existing scoped API key by ID.
+    pub fn toggle_api_key(&self, id: &str, enabled: bool) -> Result<()> {
+        let mut cfg = self.config_snapshot();
+        let Some(entry) = cfg.api_keys.iter_mut().find(|k| k.id == id) else {
+            bail!("API key not found.");
+        };
+        entry.enabled = enabled;
+        let name = entry.name.clone();
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            *g = cfg.clone();
+        }
+        if let Ok(mut a) = self.auth.write() {
+            a.sync_from_config(&cfg);
+        }
+        let msg = match (cfg.language == "ru", enabled) {
+            (true, true) => format!("API-ключ «{name}» включён."),
+            (true, false) => format!("API-ключ «{name}» приостановлен."),
+            (false, true) => format!("API key '{name}' enabled."),
+            (false, false) => format!("API key '{name}' disabled."),
+        };
+        self.push_app_log("security", msg);
+        Ok(())
+    }
+
+    /// Permanently delete/revoke a scoped API key by ID.
+    pub fn delete_api_key(&self, id: &str) -> Result<()> {
+        let mut cfg = self.config_snapshot();
+        let before = cfg.api_keys.len();
+        cfg.api_keys.retain(|k| k.id != id);
+        if cfg.api_keys.len() == before {
+            bail!("API key not found.");
+        }
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            *g = cfg.clone();
+        }
+        if let Ok(mut a) = self.auth.write() {
+            a.sync_from_config(&cfg);
+        }
+        let msg = if cfg.language == "ru" {
+            "API-ключ отозван и удалён."
+        } else {
+            "API key revoked and removed."
+        };
+        self.push_app_log("security", msg);
+        Ok(())
+    }
+
     /// Instantly toggle Bearer token authentication on/off and persist to `config.json`.
     pub fn set_auth_enabled(&self, enabled: bool) -> Result<()> {
         let mut cfg = self.config_snapshot();
@@ -535,8 +691,14 @@ impl AppRuntime {
             &public_url
         };
         let exe_path = std::env::current_exe().ok();
-        let snippets =
-            build_client_configs(snippet_base, &auth_token, auth_enabled, exe_path.as_deref());
+        let snippets = build_client_configs_with_auth(
+            snippet_base,
+            &auth_token,
+            auth_enabled,
+            &cfg.auth_style,
+            &cfg.custom_auth_header,
+            exe_path.as_deref(),
+        );
 
         AppStatusSnapshot {
             version: APP_VERSION.to_string(),

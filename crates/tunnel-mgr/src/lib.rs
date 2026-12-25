@@ -14,8 +14,8 @@ pub use cloudflared::{
     CLOUDFLARED_DOWNLOAD_URL, CREATE_NO_WINDOW, find_cloudflared, find_in_path, install_cloudflared,
 };
 pub use config_gen::{
-    ClientConfigSnippets, TunnelCredentials, build_client_configs, build_tunnel_config, cf_dir,
-    clean_hostname, decode_tunnel_token, extract_quick_tunnel_url,
+    ClientConfigSnippets, TunnelCredentials, build_client_configs, build_client_configs_with_auth,
+    build_tunnel_config, cf_dir, clean_hostname, decode_tunnel_token, extract_quick_tunnel_url,
 };
 pub use supervisor::{
     DEFAULT_LOG_RING_CAP, LineAction, LogRingBuffer, TunnelEvent, TunnelLaunchConfig,

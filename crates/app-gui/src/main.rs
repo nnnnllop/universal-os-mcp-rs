@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Universal OS MCP v3.2.1 — single Windows executable supporting:
+//! Universal OS MCP v3.3.0 — single Windows executable supporting:
 //! - Default GUI mode (Tauri v2 + system tray + single-instance guard)
 //! - `--minimized` / `--tray` (silent launch directly into system tray)
 //! - `--stdio` (parallel MCP stdio instances allowed; pure JSON-RPC on stdout)

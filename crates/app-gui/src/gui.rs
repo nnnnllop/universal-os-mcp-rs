@@ -235,6 +235,74 @@ fn set_auth_enabled(
 }
 
 #[tauri::command]
+fn set_auth_style(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    style: String,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .set_auth_style(&style)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn set_auth_options(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    allow_query_token: bool,
+    custom_auth_header: String,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .set_auth_options(allow_query_token, &custom_auth_header)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn create_api_key(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    name: String,
+    read_only: bool,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .create_api_key(&name, read_only)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn toggle_api_key(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    id: String,
+    enabled: bool,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .toggle_api_key(&id, enabled)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn delete_api_key(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    id: String,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .delete_api_key(&id)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
 fn regenerate_auth_token(
     app: AppHandle,
     state: State<'_, GuiState>,
@@ -779,6 +847,11 @@ pub fn run_gui(start_minimized: bool) -> Result<()> {
             set_read_only,
             set_theme,
             set_auth_enabled,
+            set_auth_style,
+            set_auth_options,
+            create_api_key,
+            toggle_api_key,
+            delete_api_key,
             set_autostart_cmd,
             regenerate_auth_token,
             get_logs,

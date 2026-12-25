@@ -20,17 +20,44 @@ use crate::registry::{ToolContext, ToolRegistry, text_error};
 pub struct UniversalMcpHandler {
     pub ctx: ToolContext,
     pub registry: Arc<ToolRegistry>,
+    pub forced_read_only: bool,
 }
 
 impl UniversalMcpHandler {
     pub fn new(ctx: ToolContext, registry: Arc<ToolRegistry>) -> Self {
-        Self { ctx, registry }
+        Self {
+            ctx,
+            registry,
+            forced_read_only: false,
+        }
+    }
+
+    pub fn with_forced_read_only(&self, forced: bool) -> Self {
+        Self {
+            ctx: self.ctx.clone(),
+            registry: Arc::clone(&self.registry),
+            forced_read_only: forced || self.forced_read_only,
+        }
+    }
+
+    fn effective_read_only(&self, context: &RequestContext<RoleServer>) -> bool {
+        if self.forced_read_only || self.ctx.config_snapshot().read_only_mode {
+            return true;
+        }
+        context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|p| p.extensions.get::<crate::auth::AuthMatch>())
+            .is_some_and(|m| m.read_only)
     }
 
     pub fn enabled_tool_count(&self) -> usize {
         let cfg = self.ctx.config_snapshot();
         self.registry
-            .list_enabled_filtered(&cfg.enabled_groups, cfg.read_only_mode)
+            .list_enabled_filtered(
+                &cfg.enabled_groups,
+                self.forced_read_only || cfg.read_only_mode,
+            )
             .len()
     }
 }
@@ -63,12 +90,11 @@ impl ServerHandler for UniversalMcpHandler {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         let cfg = self.ctx.config_snapshot();
-        let tools = self
-            .registry
-            .list_enabled_filtered(&cfg.enabled_groups, cfg.read_only_mode);
+        let ro = self.effective_read_only(&context);
+        let tools = self.registry.list_enabled_filtered(&cfg.enabled_groups, ro);
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -76,7 +102,8 @@ impl ServerHandler for UniversalMcpHandler {
         let cfg = self.ctx.config_snapshot();
         let entry = self.registry.get(name)?;
         if entry.group.is_enabled(&cfg.enabled_groups)
-            && (!cfg.read_only_mode || ToolRegistry::is_read_only_tool(entry))
+            && (!(self.forced_read_only || cfg.read_only_mode)
+                || ToolRegistry::is_read_only_tool(entry))
         {
             Some(entry.tool.clone())
         } else {
@@ -87,7 +114,7 @@ impl ServerHandler for UniversalMcpHandler {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let name = request.name.as_ref().to_string();
         let started = Instant::now();
@@ -116,9 +143,9 @@ impl ServerHandler for UniversalMcpHandler {
                 .record_audit(&name, group.as_str(), 0, false, &msg);
             return Ok(CallToolResult::error(vec![ContentBlock::text(msg)]).into());
         }
-        if cfg.read_only_mode && !ToolRegistry::is_read_only_tool(entry) {
+        if self.effective_read_only(&context) && !ToolRegistry::is_read_only_tool(entry) {
             let msg = format!(
-                "Tool '{name}' is blocked because Read-Only mode is enabled in configuration."
+                "Tool '{name}' is blocked because Read-Only mode or a Read-Only API key is active."
             );
             let _ = self
                 .ctx

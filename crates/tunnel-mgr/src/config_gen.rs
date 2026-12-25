@@ -179,36 +179,91 @@ pub fn extract_quick_tunnel_url(line: &str) -> Option<String> {
         .map(|m| m.as_str().trim_end_matches('/').to_ascii_lowercase())
 }
 
-/// Build ready-to-paste client configuration snippets for Cursor, Claude, remote HTTP, and local stdio.
+/// Build ready-to-paste client configuration snippets for Cursor, Claude, VS Code,
+/// Claude Code CLI, Codex, plain text, and local stdio (Bearer auth default).
 pub fn build_client_configs(
     public_base_url: &str,
     token: &str,
     auth_enabled: bool,
     exe_path: Option<&Path>,
 ) -> ClientConfigSnippets {
+    build_client_configs_with_auth(public_base_url, token, auth_enabled, "bearer", "", exe_path)
+}
+
+/// Build ready-to-paste client configuration snippets tailored to the chosen auth style:
+/// `"bearer"`, `"api_key"`, `"basic"`, or `"query"`.
+pub fn build_client_configs_with_auth(
+    public_base_url: &str,
+    token: &str,
+    auth_enabled: bool,
+    auth_style: &str,
+    custom_header: &str,
+    exe_path: Option<&Path>,
+) -> ClientConfigSnippets {
     let base = public_base_url.trim().trim_end_matches('/');
-    let sse_url = if base.is_empty() {
-        String::new()
-    } else {
-        format!("{base}/sse")
-    };
-    let mcp_url = if base.is_empty() {
-        String::new()
-    } else {
-        format!("{base}/mcp")
+    let tok = token.trim();
+    let use_auth = auth_enabled && !tok.is_empty();
+    let style = match auth_style.trim().to_ascii_lowercase().as_str() {
+        "api_key" => "api_key",
+        "basic" => "basic",
+        "query" => "query",
+        _ => "bearer",
     };
 
-    let use_auth = auth_enabled && !token.trim().is_empty();
-    let bearer_header = format!("Bearer {}", token.trim());
+    let (sse_url, mcp_url) = if base.is_empty() {
+        (String::new(), String::new())
+    } else if use_auth && style == "query" {
+        (
+            format!("{base}/sse?api_key={tok}"),
+            format!("{base}/mcp?api_key={tok}"),
+        )
+    } else {
+        (format!("{base}/sse"), format!("{base}/mcp"))
+    };
+
+    let api_header_name = {
+        let ch = custom_header.trim();
+        if ch.is_empty() {
+            "X-API-Key".to_string()
+        } else {
+            ch.to_string()
+        }
+    };
+
+    let (auth_header_pair, auth_label): (Option<(String, String)>, &'static str) = if !use_auth {
+        (None, "None (disabled)")
+    } else {
+        match style {
+            "api_key" => (
+                Some((api_header_name.clone(), tok.to_string())),
+                "API Key Header",
+            ),
+            "basic" => (
+                Some((
+                    "Authorization".to_string(),
+                    format!("Basic {}", STANDARD.encode(format!("mcp:{tok}"))),
+                )),
+                "HTTP Basic Auth",
+            ),
+            "query" => (None, "URL Query (?api_key=)"),
+            _ => (
+                Some(("Authorization".to_string(), format!("Bearer {tok}"))),
+                "Bearer Token",
+            ),
+        }
+    };
+
+    let insert_headers = |entry: &mut serde_json::Map<String, serde_json::Value>| {
+        if let Some((ref hk, ref hv)) = auth_header_pair {
+            let mut h = serde_json::Map::new();
+            h.insert(hk.clone(), json!(hv));
+            entry.insert("headers".to_string(), serde_json::Value::Object(h));
+        }
+    };
 
     let mut cursor_entry = serde_json::Map::new();
     cursor_entry.insert("url".to_string(), json!(sse_url));
-    if use_auth {
-        cursor_entry.insert(
-            "headers".to_string(),
-            json!({ "Authorization": bearer_header }),
-        );
-    }
+    insert_headers(&mut cursor_entry);
     let cursor_json = serde_json::to_string_pretty(&json!({
         "mcpServers": {
             "universal-os-mcp": cursor_entry
@@ -219,12 +274,7 @@ pub fn build_client_configs(
     let mut claude_entry = serde_json::Map::new();
     claude_entry.insert("type".to_string(), json!("http"));
     claude_entry.insert("url".to_string(), json!(mcp_url));
-    if use_auth {
-        claude_entry.insert(
-            "headers".to_string(),
-            json!({ "Authorization": bearer_header }),
-        );
-    }
+    insert_headers(&mut claude_entry);
     let claude_remote_json = serde_json::to_string_pretty(&json!({
         "mcpServers": {
             "universal-os-mcp": claude_entry
@@ -235,12 +285,7 @@ pub fn build_client_configs(
     let mut vscode_entry = serde_json::Map::new();
     vscode_entry.insert("type".to_string(), json!("http"));
     vscode_entry.insert("url".to_string(), json!(mcp_url));
-    if use_auth {
-        vscode_entry.insert(
-            "headers".to_string(),
-            json!({ "Authorization": bearer_header }),
-        );
-    }
+    insert_headers(&mut vscode_entry);
     let vscode_json = serde_json::to_string_pretty(&json!({
         "servers": {
             "universal-os-mcp": vscode_entry
@@ -248,22 +293,21 @@ pub fn build_client_configs(
     }))
     .unwrap_or_default();
 
-    let claude_code_cli = if use_auth {
-        format!(
-            "claude mcp add --transport http universal-os-mcp {mcp_url} --header \"Authorization: {bearer_header}\""
-        )
-    } else {
-        format!("claude mcp add --transport http universal-os-mcp {mcp_url}")
+    let claude_code_cli = match &auth_header_pair {
+        Some((hk, hv)) => format!(
+            "claude mcp add --transport http universal-os-mcp {mcp_url} --header \"{hk}: {hv}\""
+        ),
+        None => format!("claude mcp add --transport http universal-os-mcp {mcp_url}"),
     };
 
     let mut codex_lines = vec![
         "[mcp_servers.universal-os-mcp]".to_string(),
         format!("url = \"{mcp_url}\""),
     ];
-    if use_auth {
+    if let Some((ref hk, ref hv)) = auth_header_pair {
         codex_lines.push(String::new());
         codex_lines.push("[mcp_servers.universal-os-mcp.http_headers]".to_string());
-        codex_lines.push(format!("Authorization = \"{bearer_header}\""));
+        codex_lines.push(format!("{hk} = \"{hv}\""));
     }
     let codex_toml = codex_lines.join("\n");
 
@@ -286,11 +330,12 @@ pub fn build_client_configs(
     .unwrap_or_default();
 
     let mut lines = vec![format!("MCP URL: {mcp_url}"), format!("SSE URL: {sse_url}")];
+    lines.push(format!("Auth: {auth_label}"));
     if use_auth {
-        lines.push("Auth: Bearer Token".to_string());
-        lines.push(format!("Token: {}", token.trim()));
-    } else {
-        lines.push("Auth: None (disabled)".to_string());
+        if let Some((hk, hv)) = auth_header_pair {
+            lines.push(format!("Header: {hk}: {hv}"));
+        }
+        lines.push(format!("Key / Token: {tok}"));
     }
     let plain_text = lines.join("\n");
 
