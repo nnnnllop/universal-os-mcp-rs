@@ -503,6 +503,10 @@ async fn install_update(
     if state.updating.swap(true, Ordering::SeqCst) {
         return Err("An update is already in progress.".to_string());
     }
+    if let Err(err) = updater::ensure_install_dir_writable() {
+        state.updating.store(false, Ordering::SeqCst);
+        return Err(format!("{err:#}"));
+    }
     let is_ru = state.runtime.is_ru();
     let paths = state.runtime.paths.clone();
     let app_prog = app.clone();
@@ -536,13 +540,16 @@ async fn install_update(
         },
     );
 
-    state.runtime.shutdown_all().await;
-
+    // Start the script before stopping anything: it waits for this process to
+    // exit, and if it cannot start the server keeps running.
     if let Err(err) = updater::spawn_windows_self_replace(&staged, &paths, false) {
         state.quitting.store(false, Ordering::SeqCst);
         state.updating.store(false, Ordering::SeqCst);
         return Err(format!("{err:#}"));
     }
+
+    // Shorter than the script's own 25 s wait for this process.
+    let _ = tokio::time::timeout(Duration::from_secs(15), state.runtime.shutdown_all()).await;
 
     app.exit(0);
     Ok(())
