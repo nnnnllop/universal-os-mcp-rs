@@ -15,6 +15,11 @@ use sha2::{Digest, Sha256};
 pub const GITHUB_LATEST_API: &str =
     "https://api.github.com/repos/nnnnllop/universal-os-mcp-rs/releases/latest";
 pub const REPO_RELEASE_URL_PREFIX: &str = "https://github.com/nnnnllop/universal-os-mcp-rs";
+/// Web page that redirects to the newest tag. Not subject to the REST API's
+/// 60 requests/hour per-IP limit for anonymous clients.
+pub const GITHUB_LATEST_PAGE: &str =
+    "https://github.com/nnnnllop/universal-os-mcp-rs/releases/latest";
+const RELEASE_TAG_PREFIX: &str = "https://github.com/nnnnllop/universal-os-mcp-rs/releases/tag/";
 pub const TRUSTED_RELEASE_PREFIX: &str =
     "https://github.com/nnnnllop/universal-os-mcp-rs/releases/download/";
 pub const EXE_ASSET_NAME: &str = "universal-os-mcp.exe";
@@ -89,13 +94,93 @@ pub fn escape_ps_single_quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-pub async fn check_latest_release() -> Result<UpdateInfo> {
-    let client = reqwest::Client::builder()
+fn update_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .user_agent(format!("UniversalOSMCP/{APP_VERSION}"))
+}
+
+fn is_newer_than_current(tag: &str) -> bool {
+    match (parse_semver(APP_VERSION), parse_semver(tag)) {
+        (Some(current), Some(latest)) => latest > current,
+        _ => false,
+    }
+}
+
+/// Extract the tag from the `Location` header of the `releases/latest` page.
+pub fn parse_tag_from_release_location(location: &str) -> Option<String> {
+    let tag = location.trim().strip_prefix(RELEASE_TAG_PREFIX)?;
+    let safe = tag
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    (safe && parse_semver(tag).is_some()).then(|| tag.to_string())
+}
+
+/// Ask the REST API first (it has release notes); if it refuses or is
+/// unreachable, read the latest tag from the public release page instead.
+pub async fn check_latest_release() -> Result<UpdateInfo> {
+    let api_error = match fetch_from_api(GITHUB_LATEST_API).await {
+        Ok(info) => return Ok(info),
+        Err(err) => err,
+    };
+    tracing::warn!("{api_error:#}; falling back to the release page");
+    check_via_release_page().await.map_err(|page_error| {
+        anyhow::anyhow!("{api_error:#}; release page fallback failed: {page_error:#}")
+    })
+}
+
+async fn fetch_latest_tag(page_url: &str) -> Result<String> {
+    let client = update_client()
+        .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let resp = client
-        .get(GITHUB_LATEST_API)
+        .head(page_url)
+        .send()
+        .await
+        .context("GitHub release page is unreachable")?;
+    resp.headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_tag_from_release_location)
+        .with_context(|| format!("no release tag found (HTTP {})", resp.status()))
+}
+
+async fn check_via_release_page() -> Result<UpdateInfo> {
+    let tag_name = fetch_latest_tag(GITHUB_LATEST_PAGE).await?;
+    let asset_base = format!("{TRUSTED_RELEASE_PREFIX}{tag_name}");
+    let exe_url = format!("{asset_base}/{EXE_ASSET_NAME}");
+
+    // Only offer 1-click install if the binary is really attached to the release.
+    let probe = update_client().build()?.head(&exe_url).send().await;
+    let exe = probe.ok().filter(|r| r.status().is_success());
+    let asset_size = exe.as_ref().and_then(|r| {
+        r.headers()
+            .get(reqwest::header::CONTENT_LENGTH)?
+            .to_str()
+            .ok()?
+            .parse()
+            .ok()
+    });
+    let has_exe = exe.is_some();
+
+    Ok(UpdateInfo {
+        current_version: APP_VERSION.to_string(),
+        latest_version: tag_name.trim_start_matches(['v', 'V']).to_string(),
+        update_available: is_newer_than_current(&tag_name),
+        release_url: format!("{RELEASE_TAG_PREFIX}{tag_name}"),
+        release_notes: String::new(),
+        download_url: has_exe.then_some(exe_url),
+        checksum_url: has_exe.then(|| format!("{asset_base}/{CHECKSUMS_ASSET_NAME}")),
+        asset_size,
+        can_self_update: cfg!(windows) && has_exe,
+        tag_name,
+    })
+}
+
+async fn fetch_from_api(api_url: &str) -> Result<UpdateInfo> {
+    let client = update_client().build()?;
+    let resp = client
+        .get(api_url)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -148,13 +233,8 @@ pub async fn check_latest_release() -> Result<UpdateInfo> {
         }
     }
 
-    let current = parse_semver(APP_VERSION);
-    let latest = parse_semver(&tag_name);
-    let update_available = match (current, latest) {
-        (Some(c), Some(l)) => l > c,
-        _ => false,
-    };
-    let can_self_update = cfg!(windows) && download_url.is_some();
+    let update_available = is_newer_than_current(&tag_name);
+    let can_self_update = cfg!(windows) && download_url.is_some() && checksum_url.is_some();
 
     Ok(UpdateInfo {
         current_version: APP_VERSION.to_string(),
@@ -186,6 +266,14 @@ where
         bail!("Refusing to download update from untrusted URL.");
     }
 
+    // Never install a binary that cannot be verified.
+    let Some(cs_url) = info.checksum_url.as_deref() else {
+        bail!("Release does not include {CHECKSUMS_ASSET_NAME}; refusing an unverified update.");
+    };
+    if !is_trusted_release_asset_url(cs_url) {
+        bail!("Refusing to download checksums from untrusted URL.");
+    }
+
     let updates_dir = paths.root.join("updates");
     fs::create_dir_all(&updates_dir)
         .with_context(|| format!("failed to create {}", updates_dir.display()))?;
@@ -195,37 +283,30 @@ where
         .user_agent(format!("UniversalOSMCP/{APP_VERSION}"))
         .build()?;
 
-    let mut expected_sha256: Option<String> = None;
-    if let Some(cs_url) = info.checksum_url.as_deref() {
-        if !is_trusted_release_asset_url(cs_url) {
-            bail!("Refusing to download checksums from untrusted URL.");
+    on_progress(UpdateProgress {
+        stage: "fetching_checksum".to_string(),
+        downloaded_bytes: 0,
+        total_bytes: 0,
+        percent: 2,
+        message: if is_ru {
+            "Загружаем SHA256SUMS.txt..."
+        } else {
+            "Fetching SHA256SUMS.txt..."
         }
-        on_progress(UpdateProgress {
-            stage: "fetching_checksum".to_string(),
-            downloaded_bytes: 0,
-            total_bytes: 0,
-            percent: 2,
-            message: if is_ru {
-                "Загружаем SHA256SUMS.txt..."
-            } else {
-                "Fetching SHA256SUMS.txt..."
-            }
-            .to_string(),
-        });
-        let cs_resp = client
-            .get(cs_url)
-            .send()
-            .await
-            .context("failed to download SHA256SUMS.txt")?;
-        if !cs_resp.status().is_success() {
-            bail!("Failed to fetch SHA256SUMS.txt (HTTP {})", cs_resp.status());
-        }
-        let cs_text = cs_resp.text().await.context("invalid SHA256SUMS.txt")?;
-        let Some(hash) = parse_sha256sums(&cs_text, EXE_ASSET_NAME) else {
-            bail!("SHA256SUMS.txt does not contain a valid SHA-256 entry for {EXE_ASSET_NAME}.");
-        };
-        expected_sha256 = Some(hash);
+        .to_string(),
+    });
+    let cs_resp = client
+        .get(cs_url)
+        .send()
+        .await
+        .context("failed to download SHA256SUMS.txt")?;
+    if !cs_resp.status().is_success() {
+        bail!("Failed to fetch SHA256SUMS.txt (HTTP {})", cs_resp.status());
     }
+    let cs_text = cs_resp.text().await.context("invalid SHA256SUMS.txt")?;
+    let Some(expected_sha256) = parse_sha256sums(&cs_text, EXE_ASSET_NAME) else {
+        bail!("SHA256SUMS.txt does not contain a valid SHA-256 entry for {EXE_ASSET_NAME}.");
+    };
 
     let safe_ver: String = info
         .latest_version
@@ -342,11 +423,9 @@ where
     });
 
     let actual_sha256 = hex::encode(hasher.finalize());
-    if let Some(expected) = expected_sha256
-        && !actual_sha256.eq_ignore_ascii_case(&expected)
-    {
+    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
         let _ = fs::remove_file(&part_path);
-        bail!("SHA-256 mismatch! Expected {expected}, got {actual_sha256}. Update aborted.");
+        bail!("SHA-256 mismatch! Expected {expected_sha256}, got {actual_sha256}. Update aborted.");
     }
 
     let _ = fs::remove_file(&final_path);
@@ -369,30 +448,49 @@ where
     Ok(final_path)
 }
 
+/// Fail early, while the server is still running, if the exe cannot be replaced.
+pub fn ensure_install_dir_writable() -> Result<()> {
+    let target_exe = std::env::current_exe().context("failed to resolve current exe path")?;
+    let target_dir = target_exe
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("cannot determine executable parent directory"))?;
+    let probe = target_dir.join(format!(".uos_mcp_write_probe_{}", std::process::id()));
+    if let Err(err) = fs::write(&probe, b"ok") {
+        bail!(
+            "Cannot write to {} ({err}). Move universal-os-mcp.exe to a writable folder or run as Administrator.",
+            target_dir.display()
+        );
+    }
+    let _ = fs::remove_file(&probe);
+    Ok(())
+}
+
 pub fn spawn_windows_self_replace(
     staged_exe: &Path,
     paths: &AppPaths,
     launch_minimized: bool,
 ) -> Result<()> {
+    let target_exe = std::env::current_exe().context("failed to resolve current exe path")?;
+    spawn_replace_script(
+        staged_exe,
+        &target_exe,
+        &paths.root.join("updates"),
+        std::process::id(),
+        launch_minimized,
+    )
+}
+
+/// Start a detached script that waits for `pid` to exit, then swaps the binary.
+fn spawn_replace_script(
+    staged_exe: &Path,
+    target_exe: &Path,
+    updates_dir: &Path,
+    pid: u32,
+    launch_minimized: bool,
+) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        let target_exe = std::env::current_exe().context("failed to resolve current exe path")?;
-        let target_dir = target_exe
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("cannot determine executable parent directory"))?;
-
-        // Probe directory write access before shutting down the running app.
-        let probe = target_dir.join(format!(".uos_mcp_write_probe_{}", std::process::id()));
-        if let Err(err) = fs::write(&probe, b"ok") {
-            bail!(
-                "Cannot write to {} ({err}). Move universal-os-mcp.exe to a writable folder or run as Administrator.",
-                target_dir.display()
-            );
-        }
-        let _ = fs::remove_file(&probe);
 
         let backup_exe = target_exe.with_file_name(format!(
             "{}.old",
@@ -401,11 +499,9 @@ pub fn spawn_windows_self_replace(
                 .and_then(|n| n.to_str())
                 .unwrap_or(EXE_ASSET_NAME)
         ));
-        let updates_dir = paths.root.join("updates");
-        fs::create_dir_all(&updates_dir)?;
+        fs::create_dir_all(updates_dir)?;
         let script_path = updates_dir.join("apply_update.ps1");
 
-        let pid = std::process::id();
         let target_lit = escape_ps_single_quoted(&target_exe.to_string_lossy());
         let staged_lit = escape_ps_single_quoted(&staged_exe.to_string_lossy());
         let backup_lit = escape_ps_single_quoted(&backup_exe.to_string_lossy());
@@ -441,6 +537,8 @@ pub fn spawn_windows_self_replace(
                 "  if ((Test-Path -LiteralPath $BackupExe) -and -not (Test-Path -LiteralPath $TargetExe)) {{\r\n",
                 "    Move-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue\r\n",
                 "  }}\r\n",
+                // The app has already quit: bring the old version back up.
+                "  {start_cmd}\r\n",
                 "  exit 1\r\n",
                 "}}\r\n",
                 "{start_cmd}\r\n",
@@ -474,14 +572,16 @@ pub fn spawn_windows_self_replace(
                 "-File",
             ])
             .arg(&script_path)
-            .creation_flags(tunnel_mgr::CREATE_NO_WINDOW | DETACHED_PROCESS)
+            // Not DETACHED_PROCESS: powershell.exe then has no console and exits
+            // without running the script. A hidden console is enough to outlive us.
+            .creation_flags(tunnel_mgr::CREATE_NO_WINDOW)
             .spawn()
             .context("failed to launch detached updater script")?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
-        let _ = (staged_exe, paths, launch_minimized);
+        let _ = (staged_exe, target_exe, updates_dir, pid, launch_minimized);
         bail!("Self-update is only supported on Windows.");
     }
 }
@@ -565,6 +665,113 @@ mod tests {
         assert!(has_pe_magic(b"MZ\x90\x00"));
         assert!(!has_pe_magic(b"<!"));
         assert!(!has_pe_magic(b"M"));
+    }
+
+    #[test]
+    fn release_location_yields_only_safe_tags_from_this_repo() {
+        let base = "https://github.com/nnnnllop/universal-os-mcp-rs/releases";
+        assert_eq!(
+            parse_tag_from_release_location(&format!("{base}/tag/v3.2.1")).as_deref(),
+            Some("v3.2.1")
+        );
+        // No releases yet: GitHub redirects to the list page.
+        assert_eq!(parse_tag_from_release_location(base), None);
+        assert_eq!(
+            parse_tag_from_release_location(&format!("{base}/tag/v3.2.1/../../x")),
+            None
+        );
+        assert_eq!(
+            parse_tag_from_release_location("https://github.com/someone/else/releases/tag/v9.0.0"),
+            None
+        );
+    }
+
+    /// One-shot local HTTP server replying with a fixed status line and headers.
+    fn serve_once(response_head: &'static str) -> String {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", listener.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = write!(
+                stream,
+                "{response_head}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn rate_limited_api_is_an_error_so_the_fallback_runs() {
+        let url = serve_once("HTTP/1.1 403 Forbidden");
+        let err = fetch_from_api(&url).await.expect_err("403 must fail");
+        assert!(err.to_string().contains("403"), "{err:#}");
+    }
+
+    #[tokio::test]
+    async fn latest_tag_is_read_from_the_redirect() {
+        let url = serve_once(
+            "HTTP/1.1 302 Found\r\nLocation: https://github.com/nnnnllop/universal-os-mcp-rs/releases/tag/v4.0.0",
+        );
+        assert_eq!(fetch_latest_tag(&url).await.expect("tag"), "v4.0.0");
+    }
+
+    #[tokio::test]
+    #[ignore = "hits github.com; run with `cargo test -p app-gui -- --ignored`"]
+    async fn live_release_page_fallback_downloads_a_verified_binary() {
+        let info = check_via_release_page().await.expect("fallback");
+        assert!(parse_semver(&info.tag_name) >= Some((3, 2, 0)));
+        assert!(info.can_self_update);
+        assert!(info.asset_size.unwrap_or(0) > MIN_VALID_EXE_BYTES);
+        assert!(info.checksum_url.is_some());
+
+        let root = std::env::temp_dir().join(format!("uos_download_test_{}", std::process::id()));
+        let paths = AppPaths::from_root(&root);
+        let staged = download_and_verify_update(&paths, &info, false, |_| {}).await;
+        let size = staged.as_ref().ok().and_then(|p| fs::metadata(p).ok());
+        let _ = fs::remove_dir_all(&root);
+        staged.expect("download and SHA-256 verification");
+        assert_eq!(size.map(|m| m.len()), info.asset_size);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn self_replace_script_swaps_the_executable() {
+        let root = std::env::temp_dir().join(format!("uos_update_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("temp dir");
+        let target = root.join("app.exe");
+        let staged = root.join("staged.exe");
+        fs::write(&target, b"old").expect("target");
+        // rundll32 without arguments exits silently when the script relaunches it.
+        let system_root = std::env::var("SystemRoot").expect("SystemRoot");
+        fs::copy(
+            Path::new(&system_root).join("System32\\rundll32.exe"),
+            &staged,
+        )
+        .expect("staged");
+        let expected = fs::read(&staged).expect("read staged");
+
+        let mut exited = std::process::Command::new("cmd")
+            .args(["/C", "exit"])
+            .spawn()
+            .expect("cmd");
+        exited.wait().expect("wait");
+
+        spawn_replace_script(&staged, &target, &root, exited.id(), false).expect("spawn");
+
+        let script = root.join("apply_update.ps1");
+        let deadline = std::time::Instant::now() + Duration::from_secs(45);
+        while std::time::Instant::now() < deadline
+            && (script.exists() || fs::read(&target).ok().as_ref() != Some(&expected))
+        {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let swapped = fs::read(&target).ok().as_ref() == Some(&expected);
+        let _ = fs::remove_dir_all(&root);
+        assert!(swapped, "the updater script never replaced the executable");
     }
 
     #[test]
