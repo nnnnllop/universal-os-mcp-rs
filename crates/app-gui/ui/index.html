@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Universal OS MCP v3</title>
+    <title>Universal OS MCP</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body>
+  <body data-server-state="stopped">
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">
@@ -24,35 +24,42 @@
           <div>
             <div class="brand-title">Universal OS MCP</div>
             <div class="brand-sub">
-              <span id="version-badge" class="badge badge-version">v3.0.0</span>
+              <span id="version-badge" class="badge badge-version">v—</span>
               <span id="sidebar-status-dot" class="status-dot dot-stopped"></span>
+              <span id="sidebar-ro-badge" class="badge badge-ro hidden" data-i18n="badge_ro">RO</span>
             </div>
           </div>
         </div>
 
         <nav class="nav" aria-label="Main navigation">
           <button class="nav-btn active" data-tab="dashboard" type="button">
-            <span class="nav-icon">&#9632;</span>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
             <span data-i18n="nav_dashboard">Dashboard</span>
           </button>
           <button class="nav-btn" data-tab="setup" type="button">
-            <span class="nav-icon">&#9881;</span>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
             <span data-i18n="nav_setup">Setup Wizard</span>
           </button>
           <button class="nav-btn" data-tab="logs" type="button">
-            <span class="nav-icon">&#9776;</span>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span data-i18n="nav_logs">Logs &amp; Audit</span>
           </button>
           <button class="nav-btn" data-tab="settings" type="button">
-            <span class="nav-icon">&#9737;</span>
+            <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span data-i18n="nav_settings">Settings</span>
           </button>
         </nav>
 
         <div class="sidebar-footer">
-          <div class="lang-switch" role="group" aria-label="Language">
-            <button id="lang-en" class="lang-btn active" type="button">EN</button>
-            <button id="lang-ru" class="lang-btn" type="button">RU</button>
+          <div class="footer-controls">
+            <div class="lang-switch" role="group" aria-label="Language">
+              <button id="lang-en" class="lang-btn active" type="button">EN</button>
+              <button id="lang-ru" class="lang-btn" type="button">RU</button>
+            </div>
+            <button id="btn-theme-toggle" class="theme-btn" type="button" title="Toggle theme" aria-label="Toggle theme">
+              <svg id="icon-sun" class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <svg id="icon-moon" class="nav-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            </button>
           </div>
           <button id="btn-quit" class="btn btn-ghost btn-sm full-width" type="button" data-i18n="btn_quit">
             Quit App
@@ -61,11 +68,33 @@
       </aside>
 
       <main class="main-content">
+        <!-- UPGRADED AUTO-UPDATE CARD -->
         <div id="update-banner" class="update-banner hidden">
-          <span id="update-banner-text"></span>
-          <button id="btn-open-update" class="btn btn-primary btn-xs" type="button" data-i18n="btn_open_release">
-            Open Release
-          </button>
+          <div class="update-top">
+            <div class="update-info">
+              <span id="update-ver-pill" class="update-ver-pill mono">v— → v—</span>
+              <span id="update-banner-text" class="update-title"></span>
+            </div>
+            <div class="update-actions">
+              <button id="btn-toggle-notes" class="btn btn-ghost btn-xs hidden" type="button" data-i18n="btn_whats_new">
+                What's New
+              </button>
+              <button id="btn-install-update" class="btn btn-primary btn-xs hidden" type="button" data-i18n="btn_install_update">
+                Update &amp; Restart
+              </button>
+              <button id="btn-open-update" class="btn btn-secondary btn-xs" type="button" data-i18n="btn_open_release">
+                GitHub
+              </button>
+              <button id="btn-dismiss-update" class="btn btn-ghost btn-xs" type="button" title="Dismiss" aria-label="Dismiss">&times;</button>
+            </div>
+          </div>
+          <pre id="update-notes" class="update-notes mono hidden"></pre>
+          <div id="update-progress-wrap" class="update-progress-wrap hidden">
+            <div class="progress-track">
+              <div id="update-progress-fill" class="progress-fill"></div>
+            </div>
+            <span id="update-progress-label" class="progress-label mono"></span>
+          </div>
         </div>
 
         <!-- DASHBOARD -->
@@ -129,13 +158,33 @@
                 </button>
               </div>
             </div>
+
+            <div class="control-divider"></div>
+
+            <div class="control-row">
+              <div class="control-info">
+                <span class="field-label no-margin" data-i18n="safety_label">Safety Mode</span>
+                <span id="safety-mode-hint" class="control-hint muted"></span>
+              </div>
+              <div class="segmented" role="group">
+                <button id="btn-ro-off" class="seg-btn active" type="button" data-i18n="safety_full">
+                  Full Access
+                </button>
+                <button id="btn-ro-on" class="seg-btn" type="button" data-i18n="safety_readonly">
+                  Read-Only
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="stats-grid">
             <div class="card stat-card">
               <div class="stat-label" data-i18n="stat_server">Local Server</div>
               <div id="stat-server-val" class="stat-value mono">127.0.0.1:8000</div>
-              <div id="stat-server-sub" class="stat-pill pill-stopped" data-i18n="status_stopped">Stopped</div>
+              <div class="stat-sub-row">
+                <span id="stat-server-sub" class="stat-pill pill-stopped" data-i18n="status_stopped">Stopped</span>
+                <span id="stat-uptime" class="stat-meta muted mono"></span>
+              </div>
             </div>
             <div class="card stat-card">
               <div class="stat-label" data-i18n="stat_tunnel">Tunnel Status</div>
@@ -189,16 +238,19 @@
 
             <div class="card compact-card">
               <div class="card-header-inline">
-                <h2 data-i18n="lbl_snippets">Client Configuration Snippets</h2>
+                <h2 data-i18n="lbl_snippets">Client Configs</h2>
                 <button id="btn-copy-snippet" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy_snippet">
                   Copy Snippet
                 </button>
               </div>
               <div class="snippet-tabs" role="tablist">
                 <button class="chip active" data-snippet="plain_text" type="button" data-i18n="snip_plain">Plain Text</button>
-                <button class="chip" data-snippet="cursor_json" type="button" data-i18n="snip_cursor">Cursor JSON</button>
-                <button class="chip" data-snippet="claude_remote_json" type="button" data-i18n="snip_claude">Claude HTTP JSON</button>
-                <button class="chip" data-snippet="local_stdio_json" type="button" data-i18n="snip_stdio">Local --stdio JSON</button>
+                <button class="chip" data-snippet="cursor_json" type="button" data-i18n="snip_cursor">Cursor</button>
+                <button class="chip" data-snippet="claude_remote_json" type="button" data-i18n="snip_claude">Claude HTTP</button>
+                <button class="chip" data-snippet="vscode_json" type="button" data-i18n="snip_vscode">VS Code</button>
+                <button class="chip" data-snippet="claude_code_cli" type="button" data-i18n="snip_claude_cli">Claude CLI</button>
+                <button class="chip" data-snippet="codex_toml" type="button" data-i18n="snip_codex">Codex TOML</button>
+                <button class="chip" data-snippet="local_stdio_json" type="button" data-i18n="snip_stdio">--stdio</button>
               </div>
               <pre id="snippet-preview" class="code-box mono"></pre>
             </div>
@@ -238,7 +290,7 @@
             </div>
           </div>
 
-          <div class="card compact-card">
+          <div class="card">
             <h2 data-i18n="setup_step1_title">Step 1: Install cloudflared</h2>
             <p class="muted" data-i18n="setup_step1_desc">
               Uses winget silently (no flashing console window) with direct HTTPS fallback into your app folder.
@@ -296,7 +348,7 @@
               <h2 data-i18n="lbl_setup_log">Setup Log</h2>
               <button id="btn-clear-setup-log" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear</button>
             </div>
-            <pre id="setup-log" class="log-box mono"></pre>
+            <div id="setup-log" class="log-box mono" role="log"></div>
           </div>
         </section>
 
@@ -328,7 +380,7 @@
                 <button id="btn-clear-logs" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear View</button>
               </div>
             </div>
-            <pre id="live-log-box" class="log-box log-box-tall mono"></pre>
+            <div id="live-log-box" class="log-box log-box-tall mono" role="log"></div>
           </div>
 
           <div id="subtab-audit" class="card hidden">
@@ -343,6 +395,8 @@
                   <input id="audit-errors-only" type="checkbox" />
                   <span data-i18n="filter_errors_only">Errors only</span>
                 </label>
+                <button id="btn-export-audit-json" class="btn btn-ghost btn-sm" type="button">JSON</button>
+                <button id="btn-export-audit-csv" class="btn btn-ghost btn-sm" type="button">CSV</button>
                 <button id="btn-refresh-audit" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_refresh">Refresh</button>
               </div>
             </div>
@@ -415,6 +469,7 @@
                 <select id="cfg-mode">
                   <option value="quick">quick</option>
                   <option value="custom">custom</option>
+                  <option value="local">local</option>
                 </select>
               </div>
               <div class="field">
@@ -442,29 +497,45 @@
               </div>
             </div>
 
-            <div class="switches-row spacer-top">
-              <label class="switch-item">
+            <div class="switches-grid spacer-top">
+              <label class="toggle-switch">
                 <input id="cfg-auth-enabled" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_auth_enabled">Require Bearer Token Auth</span>
               </label>
-              <label class="switch-item">
+              <label class="toggle-switch">
                 <input id="cfg-read-only" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_read_only">Read-Only Mode (block edits/commands)</span>
               </label>
-              <label class="switch-item">
+              <label class="toggle-switch">
                 <input id="cfg-auto-restart" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_auto_restart">Auto-restart Tunnel</span>
               </label>
-              <label class="switch-item">
+              <label class="toggle-switch">
                 <input id="cfg-auto-start-server" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_auto_start_server">Auto-start Server on Launch</span>
               </label>
-              <label class="switch-item">
+              <label class="toggle-switch">
                 <input id="cfg-autostart" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_autostart">Launch on Windows Sign-In</span>
               </label>
-              <label class="switch-item">
+              <label class="toggle-switch">
+                <input id="cfg-start-minimized" type="checkbox" />
+                <span class="toggle-track"></span>
+                <span data-i18n="lbl_start_minimized">Start Minimized in Tray on Sign-In</span>
+              </label>
+              <label class="toggle-switch">
+                <input id="cfg-auto-check-updates" type="checkbox" />
+                <span class="toggle-track"></span>
+                <span data-i18n="lbl_auto_check_updates">Auto-check Updates on Launch</span>
+              </label>
+              <label class="toggle-switch">
                 <input id="cfg-minimize-tray" type="checkbox" />
+                <span class="toggle-track"></span>
                 <span data-i18n="lbl_minimize_tray">Minimize to Tray on Close (X)</span>
               </label>
             </div>

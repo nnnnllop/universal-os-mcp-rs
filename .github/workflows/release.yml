@@ -40,7 +40,8 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith("v")) {
-            $tag = "v3.1.0"
+            $ver = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+            $tag = "v$ver"
           }
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {

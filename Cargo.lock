@@ -65,15 +65,18 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-gui"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "browser-cdp",
  "chrono",
+ "futures",
+ "hex",
  "mcp-core",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
@@ -538,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "browser-cdp"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2929,7 +2932,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mcp-core"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -5786,7 +5789,7 @@ dependencies = [
 
 [[package]]
 name = "tunnel-mgr"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6350,7 +6353,7 @@ checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "win-sys"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6373,7 +6376,7 @@ dependencies = [
 
 [[package]]
 name = "win-ui"
-version = "3.1.0"
+version = "3.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

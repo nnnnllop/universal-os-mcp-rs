@@ -147,11 +147,17 @@ impl Default for ServerLimits {
     }
 }
 
+fn default_theme() -> String {
+    "dark".to_string()
+}
+
 /// Root persistent configuration saved in `%LOCALAPPDATA%\UniversalOSMCP\config.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
     pub language: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     pub mode: String,
     pub port: u16,
     pub auth_enabled: bool,
@@ -161,6 +167,10 @@ pub struct AppConfig {
     pub cf_region: String,
     pub auto_restart: bool,
     pub auto_start_server: bool,
+    #[serde(default = "default_true")]
+    pub start_minimized_on_autostart: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     pub read_only_mode: bool,
     pub vision_max_memory_mb: usize,
     pub vision_ttl_secs: u64,
@@ -176,6 +186,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             language: detect_default_language(),
+            theme: default_theme(),
             mode: "quick".to_string(),
             port: 8000,
             auth_enabled: true,
@@ -185,6 +196,8 @@ impl Default for AppConfig {
             cf_region: "us".to_string(),
             auto_restart: true,
             auto_start_server: false,
+            start_minimized_on_autostart: true,
+            auto_check_updates: true,
             read_only_mode: false,
             vision_max_memory_mb: 64,
             vision_ttl_secs: 300,
@@ -291,11 +304,14 @@ pub fn load_config(paths: &AppPaths) -> AppConfig {
         return AppConfig::default();
     };
     let mut cfg: AppConfig = serde_json::from_str(&raw).unwrap_or_default();
-    if cfg.mode != "quick" && cfg.mode != "custom" {
+    if cfg.mode != "quick" && cfg.mode != "custom" && cfg.mode != "local" {
         cfg.mode = "quick".to_string();
     }
     if cfg.language != "en" && cfg.language != "ru" {
         cfg.language = "en".to_string();
+    }
+    if cfg.theme != "dark" && cfg.theme != "light" {
+        cfg.theme = "dark".to_string();
     }
     if cfg.vision_max_memory_mb == 0 {
         cfg.vision_max_memory_mb = 64;

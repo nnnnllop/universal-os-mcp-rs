@@ -426,6 +426,12 @@ pub enum LineAction {
     FallbackToUs,
 }
 
+fn is_benign_cf_error(lower: &str) -> bool {
+    lower.contains("failed to initialize dns local resolver")
+        || lower.contains("failed to refresh dns local resolver")
+        || lower.contains("cannot determine default origin")
+}
+
 /// Process one `cloudflared` output line and return any lifecycle action to perform.
 pub fn process_cf_line(
     state: &mut TunnelLineState,
@@ -435,7 +441,9 @@ pub fn process_cf_line(
     auto_region_active: bool,
 ) -> LineAction {
     let lower = line.to_ascii_lowercase();
-    if lower.contains("err ") || lower.contains("error") || lower.contains("failed") {
+    if (lower.contains("err ") || lower.contains("error") || lower.contains("failed"))
+        && !is_benign_cf_error(&lower)
+    {
         state.last_error = line.chars().take(240).collect();
     }
 

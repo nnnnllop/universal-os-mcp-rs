@@ -63,7 +63,7 @@ pub fn is_autostart_enabled() -> bool {
 }
 
 /// Enable or disable autostart on Windows sign-in for the current executable path.
-pub fn set_autostart_enabled(enabled: bool) -> Result<()> {
+pub fn set_autostart_enabled(enabled: bool, minimized: bool) -> Result<()> {
     #[cfg(windows)]
     {
         let subkey_w = to_wide(RUN_SUBKEY);
@@ -84,7 +84,11 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<()> {
 
             let res = if enabled {
                 let exe = std::env::current_exe().context("failed to resolve current exe path")?;
-                let quoted = format!("\"{}\"", exe.display());
+                let quoted = if minimized {
+                    format!("\"{}\" --minimized", exe.display())
+                } else {
+                    format!("\"{}\"", exe.display())
+                };
                 let val_w = to_wide(&quoted);
                 let byte_slice = std::slice::from_raw_parts(
                     val_w.as_ptr().cast::<u8>(),
@@ -118,7 +122,7 @@ pub fn set_autostart_enabled(enabled: bool) -> Result<()> {
     }
     #[cfg(not(windows))]
     {
-        let _ = enabled;
+        let _ = (enabled, minimized);
         Ok(())
     }
 }

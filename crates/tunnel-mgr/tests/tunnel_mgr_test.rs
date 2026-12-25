@@ -102,6 +102,43 @@ fn client_config_snippets_are_valid_json() {
         serde_json::json!(["--stdio"])
     );
 
+    let vscode: Value = serde_json::from_str(&snippets.vscode_json).expect("valid vscode json");
+    assert_eq!(vscode["servers"]["universal-os-mcp"]["type"], "http");
+    assert_eq!(
+        vscode["servers"]["universal-os-mcp"]["url"],
+        "https://mcp.example.com/mcp"
+    );
+    assert_eq!(
+        vscode["servers"]["universal-os-mcp"]["headers"]["Authorization"],
+        "Bearer tok_abc123"
+    );
+    assert!(
+        snippets.claude_code_cli.contains(
+            "claude mcp add --transport http universal-os-mcp https://mcp.example.com/mcp"
+        )
+    );
+    assert!(snippets.claude_code_cli.contains("Bearer tok_abc123"));
+    assert!(
+        snippets
+            .codex_toml
+            .contains("[mcp_servers.universal-os-mcp]")
+    );
+    assert!(
+        snippets
+            .codex_toml
+            .contains("url = \"https://mcp.example.com/mcp\"")
+    );
+    assert!(
+        snippets
+            .codex_toml
+            .contains("[mcp_servers.universal-os-mcp.http_headers]")
+    );
+    assert!(
+        snippets
+            .codex_toml
+            .contains("Authorization = \"Bearer tok_abc123\"")
+    );
+
     let no_auth = build_client_configs("https://mcp.example.com", "ignored", false, Some(exe));
     assert!(no_auth.plain_text.contains("None (disabled)"));
     let no_auth_cursor: Value = serde_json::from_str(&no_auth.cursor_json).unwrap();
@@ -110,6 +147,14 @@ fn client_config_snippets_are_valid_json() {
             .get("headers")
             .is_none()
     );
+    let no_auth_vscode: Value = serde_json::from_str(&no_auth.vscode_json).unwrap();
+    assert!(
+        no_auth_vscode["servers"]["universal-os-mcp"]
+            .get("headers")
+            .is_none()
+    );
+    assert!(!no_auth.claude_code_cli.contains("--header"));
+    assert!(!no_auth.codex_toml.contains("http_headers"));
 }
 
 #[test]
@@ -249,6 +294,39 @@ fn tunnel_line_state_waits_for_edge_and_falls_back_to_us() {
         ),
         LineAction::None
     );
+}
+
+#[test]
+fn benign_windows_dns_resolver_errors_do_not_pollute_last_error() {
+    let mut st = TunnelLineState::default();
+    let act1 = process_cf_line(
+        &mut st,
+        "2026-12-25T13:53:10Z ERR Failed to initialize DNS local resolver error=\"ParseAddr(\\\"\\\"): unable to parse IP\"",
+        false,
+        None,
+        false,
+    );
+    assert_eq!(act1, LineAction::None);
+    assert!(st.last_error.is_empty());
+
+    let act2 = process_cf_line(
+        &mut st,
+        "2026-12-25T13:58:10Z ERR Failed to refresh DNS local resolver error=\"ParseAddr(\\\"\\\"): unable to parse IP\"",
+        false,
+        None,
+        false,
+    );
+    assert_eq!(act2, LineAction::None);
+    assert!(st.last_error.is_empty());
+
+    let _ = process_cf_line(
+        &mut st,
+        "2026-12-25T13:59:00Z ERR fatal origin connection failure",
+        false,
+        None,
+        false,
+    );
+    assert!(st.last_error.contains("fatal origin connection failure"));
 }
 
 #[tokio::test]

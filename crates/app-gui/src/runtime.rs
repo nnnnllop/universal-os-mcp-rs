@@ -2,6 +2,7 @@
 //! `browser-cdp`, and `tunnel-mgr` together for GUI, `--stdio`, and `--headless`.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -10,8 +11,8 @@ use browser_cdp::BrowserState;
 use chrono::Utc;
 use mcp_core::auth::AuthState;
 use mcp_core::config::{
-    APP_VERSION, AppConfig, AppPaths, get_or_create_token, load_config, regenerate_token,
-    resolve_public_base_url, save_config,
+    APP_VERSION, AppConfig, AppPaths, atomic_write, get_or_create_token, load_config,
+    regenerate_token, resolve_public_base_url, save_config,
 };
 use mcp_core::handler::UniversalMcpHandler;
 use mcp_core::registry::{ToolContext, ToolRegistry};
@@ -50,6 +51,8 @@ pub struct AppStatusSnapshot {
     pub is_elevated: bool,
     pub vision_items: usize,
     pub vision_used_bytes: usize,
+    pub uptime_secs: u64,
+    pub audit_total: i64,
     pub config: AppConfig,
     pub snippets: ClientConfigSnippets,
     pub app_data_dir: String,
@@ -255,16 +258,22 @@ impl AppRuntime {
     /// Start HTTP server and optionally the Cloudflare Tunnel.
     pub async fn start_stack(&self, start_tunnel: bool, mode_override: Option<&str>) -> Result<()> {
         let mut cfg = self.config_snapshot();
+        let mut effective_start_tunnel = start_tunnel;
         if let Some(m) = mode_override {
             let normalized = m.trim().to_ascii_lowercase();
-            if normalized == "quick" || normalized == "custom" {
+            if normalized == "local" {
+                effective_start_tunnel = false;
+                cfg.mode = "local".to_string();
+            } else if normalized == "quick" || normalized == "custom" {
                 cfg.mode = normalized;
             }
+        } else if cfg.mode == "local" {
+            effective_start_tunnel = false;
         }
 
         let bound_port = self.start_http(Some(cfg.port)).await?;
 
-        if start_tunnel {
+        if effective_start_tunnel {
             let mut launch = TunnelLaunchConfig::from_app_config(&cfg);
             launch.port = bound_port;
             if let Err(err) = self.tunnel.start(launch).await {
@@ -281,6 +290,13 @@ impl AppRuntime {
             self.tunnel.stop().await;
         }
         Ok(())
+    }
+
+    /// Start the stack strictly honoring the persisted `config.mode` (`quick`, `custom`, or `local`).
+    pub async fn start_from_config(&self) -> Result<()> {
+        let cfg = self.config_snapshot();
+        let start_tunnel = cfg.mode != "local";
+        self.start_stack(start_tunnel, Some(&cfg.mode)).await
     }
 
     /// Stop tunnel and HTTP server (keeps app alive in tray/GUI).
@@ -305,11 +321,15 @@ impl AppRuntime {
 
     /// Persist updated settings and apply them immediately to the live server.
     pub fn update_config(&self, mut next: AppConfig) -> Result<()> {
-        if next.mode != "quick" && next.mode != "custom" {
+        let prev = self.config_snapshot();
+        if next.mode != "quick" && next.mode != "custom" && next.mode != "local" {
             next.mode = "quick".to_string();
         }
         if next.language != "en" && next.language != "ru" {
             next.language = "en".to_string();
+        }
+        if next.theme != "dark" && next.theme != "light" {
+            next.theme = "dark".to_string();
         }
         if next.port == 0 {
             bail!("Port must be between 1 and 65535.");
@@ -329,6 +349,12 @@ impl AppRuntime {
         if let Ok(mut a) = self.auth.write() {
             a.enabled = next.auth_enabled;
         }
+        if prev.start_minimized_on_autostart != next.start_minimized_on_autostart
+            && crate::autostart::is_autostart_enabled()
+        {
+            let _ =
+                crate::autostart::set_autostart_enabled(true, next.start_minimized_on_autostart);
+        }
         let msg = if next.language == "ru" {
             "Настройки сохранены и применены."
         } else {
@@ -336,6 +362,100 @@ impl AppRuntime {
         };
         self.push_app_log("app", msg);
         Ok(())
+    }
+
+    /// Persist connection mode (`quick`, `custom`, or `local`) immediately.
+    pub fn set_mode(&self, mode: &str) -> Result<()> {
+        let normalized = mode.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "quick" | "custom" | "local") {
+            bail!("Invalid mode '{mode}'. Expected quick, custom, or local.");
+        }
+        let mut cfg = self.config_snapshot();
+        cfg.mode = normalized;
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            g.mode = cfg.mode.clone();
+        }
+        Ok(())
+    }
+
+    /// Instantly toggle Read-Only safety mode and persist to `config.json`.
+    pub fn set_read_only(&self, enabled: bool) -> Result<()> {
+        let mut cfg = self.config_snapshot();
+        cfg.read_only_mode = enabled;
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            g.read_only_mode = enabled;
+        }
+        let msg = match (cfg.language == "ru", enabled) {
+            (true, true) => {
+                "Режим «Только чтение» включён — опасные и изменяющие инструменты заблокированы."
+            }
+            (true, false) => "Полный доступ включён — все активные группы инструментов доступны.",
+            (false, true) => "Read-Only mode enabled — mutating and exec tools are blocked.",
+            (false, false) => "Full access enabled — all enabled tool groups are available.",
+        };
+        self.push_app_log("security", msg);
+        Ok(())
+    }
+
+    /// Persist UI theme (`dark` or `light`) immediately.
+    pub fn set_theme(&self, theme: &str) -> Result<()> {
+        let normalized = if theme.eq_ignore_ascii_case("light") {
+            "light"
+        } else {
+            "dark"
+        };
+        let mut cfg = self.config_snapshot();
+        cfg.theme = normalized.to_string();
+        save_config(&self.paths, &cfg)?;
+        if let Ok(mut g) = self.ctx.config.write() {
+            g.theme = cfg.theme.clone();
+        }
+        Ok(())
+    }
+
+    /// Export recent audit log entries (up to 2,000 rows) to `logs/audit_<ts>.{json|csv}`.
+    pub fn export_audit_log(&self, format: &str) -> Result<PathBuf> {
+        let entries = self.ctx.db.recent_audit(2_000)?;
+        let ts = Utc::now().format("%Y%m%d_%H%M%S");
+        let fmt_lower = format.trim().to_ascii_lowercase();
+        let (ext, bytes) = match fmt_lower.as_str() {
+            "json" => (
+                "json",
+                serde_json::to_vec_pretty(&entries).context("failed to serialize audit JSON")?,
+            ),
+            "csv" => {
+                let mut out =
+                    String::from("\u{FEFF}id,timestamp,tool,group,duration_ms,ok,summary\r\n");
+                for row in &entries {
+                    let esc = |s: &str| {
+                        format!("\"{}\"", s.replace('"', "\"\"").replace(['\r', '\n'], " "))
+                    };
+                    out.push_str(&format!(
+                        "{},{},{},{},{},{},{}\r\n",
+                        row.id,
+                        esc(&row.ts),
+                        esc(&row.tool_name),
+                        esc(&row.group_name),
+                        row.duration_ms,
+                        row.ok,
+                        esc(&row.summary),
+                    ));
+                }
+                ("csv", out.into_bytes())
+            }
+            other => bail!("Unsupported export format '{other}'. Expected 'json' or 'csv'."),
+        };
+        let path = self.paths.logs_dir.join(format!("audit_{ts}.{ext}"));
+        atomic_write(&path, &bytes)?;
+        let msg = if self.is_ru() {
+            format!("Журнал аудита экспортирован: {}", path.display())
+        } else {
+            format!("Audit log exported: {}", path.display())
+        };
+        self.push_app_log("app", msg);
+        Ok(path)
     }
 
     /// Instantly toggle Bearer token authentication on/off and persist to `config.json`.
@@ -437,6 +557,8 @@ impl AppRuntime {
             is_elevated: win_sys::is_elevated(),
             vision_items: vision_stats.items,
             vision_used_bytes: vision_stats.used_bytes,
+            uptime_secs: self.ctx.started_at.elapsed().as_secs(),
+            audit_total: self.ctx.db.audit_count().unwrap_or(0),
             config: cfg,
             snippets,
             app_data_dir: self.paths.root.display().to_string(),

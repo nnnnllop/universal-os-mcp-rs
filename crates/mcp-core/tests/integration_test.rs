@@ -111,7 +111,7 @@ async fn http_auth_vision_dual_transport_and_audit() {
         .expect("health json");
     assert_eq!(health["ok"], true);
     assert_eq!(health["auth_enabled"], true);
-    assert_eq!(health["version"], "3.1.0");
+    assert_eq!(health["version"], mcp_core::config::APP_VERSION);
 
     // 2. /_vision/{token} works without MCP Bearer header
     let vresp = client
@@ -205,7 +205,7 @@ async fn http_auth_vision_dual_transport_and_audit() {
     assert_eq!(ping_resp.status().as_u16(), 200);
     let ping_text = ping_resp.text().await.expect("ping text");
     assert!(
-        ping_text.contains("3.1.0"),
+        ping_text.contains(mcp_core::config::APP_VERSION),
         "ping output missing version: {ping_text}"
     );
 

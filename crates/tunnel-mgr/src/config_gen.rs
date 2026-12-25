@@ -31,6 +31,9 @@ pub struct ClientConfigSnippets {
     pub plain_text: String,
     pub cursor_json: String,
     pub claude_remote_json: String,
+    pub vscode_json: String,
+    pub claude_code_cli: String,
+    pub codex_toml: String,
     pub local_stdio_json: String,
 }
 
@@ -229,6 +232,41 @@ pub fn build_client_configs(
     }))
     .unwrap_or_default();
 
+    let mut vscode_entry = serde_json::Map::new();
+    vscode_entry.insert("type".to_string(), json!("http"));
+    vscode_entry.insert("url".to_string(), json!(mcp_url));
+    if use_auth {
+        vscode_entry.insert(
+            "headers".to_string(),
+            json!({ "Authorization": bearer_header }),
+        );
+    }
+    let vscode_json = serde_json::to_string_pretty(&json!({
+        "servers": {
+            "universal-os-mcp": vscode_entry
+        }
+    }))
+    .unwrap_or_default();
+
+    let claude_code_cli = if use_auth {
+        format!(
+            "claude mcp add --transport http universal-os-mcp {mcp_url} --header \"Authorization: {bearer_header}\""
+        )
+    } else {
+        format!("claude mcp add --transport http universal-os-mcp {mcp_url}")
+    };
+
+    let mut codex_lines = vec![
+        "[mcp_servers.universal-os-mcp]".to_string(),
+        format!("url = \"{mcp_url}\""),
+    ];
+    if use_auth {
+        codex_lines.push(String::new());
+        codex_lines.push("[mcp_servers.universal-os-mcp.http_headers]".to_string());
+        codex_lines.push(format!("Authorization = \"{bearer_header}\""));
+    }
+    let codex_toml = codex_lines.join("\n");
+
     let command = exe_path
         .map(|p| p.to_string_lossy().into_owned())
         .or_else(|| {
@@ -262,6 +300,9 @@ pub fn build_client_configs(
         plain_text,
         cursor_json,
         claude_remote_json,
+        vscode_json,
+        claude_code_cli,
+        codex_toml,
         local_stdio_json,
     }
 }

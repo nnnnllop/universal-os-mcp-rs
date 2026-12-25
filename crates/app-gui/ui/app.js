@@ -32,7 +32,9 @@
   let auditSearchQuery = "";
   let auditGroupFilter = "";
   let auditErrorsOnly = false;
+  let latestUpdateInfo = null;
   let latestReleaseUrl = "";
+  let currentTheme = "dark";
   let settingsDirty = false;
   let toastTimer = null;
 
@@ -44,14 +46,28 @@
     el.style.borderLeftColor = isError ? "var(--red)" : "var(--accent)";
     el.classList.remove("hidden");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
   }
 
-  async function copyText(text, customToast) {
+  function flashCopiedButton(btn) {
+    if (!btn) return;
+    const orig = btn.dataset.origLabel || btn.textContent;
+    btn.dataset.origLabel = orig;
+    btn.classList.add("btn-copied");
+    btn.textContent = "✓";
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn.classList.remove("btn-copied");
+      btn.textContent = orig;
+    }, 1400);
+  }
+
+  async function copyText(text, customToast, sourceBtn) {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
       showToast(customToast || window.t("toast_copied"));
+      flashCopiedButton(sourceBtn);
       return;
     } catch (_) {
       // Fallback for WebView contexts without clipboard API permissions.
@@ -66,9 +82,29 @@
     try {
       document.execCommand("copy");
       showToast(customToast || window.t("toast_copied"));
+      flashCopiedButton(sourceBtn);
     } finally {
       document.body.removeChild(ta);
     }
+  }
+
+  function applyTheme(theme) {
+    currentTheme = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = currentTheme;
+    const sun = byId("icon-sun");
+    const moon = byId("icon-moon");
+    if (sun && moon) {
+      sun.classList.toggle("hidden", currentTheme === "light");
+      moon.classList.toggle("hidden", currentTheme !== "light");
+    }
+  }
+
+  function setSettingsDirty(dirty) {
+    settingsDirty = Boolean(dirty);
+    const saveBtn = byId("btn-save-settings");
+    if (!saveBtn) return;
+    saveBtn.classList.toggle("btn-dirty", settingsDirty);
+    saveBtn.textContent = window.t(settingsDirty ? "btn_save_dirty" : "btn_save");
   }
 
   function buildSnippetText(snap, key, masked) {
@@ -107,6 +143,16 @@
     return (bytes / (1024 * 1024)).toFixed(2) + (isRu ? " МБ" : " MB");
   }
 
+  function formatUptime(secs) {
+    const s = Math.max(0, Math.floor(Number(secs) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${rem}s`;
+    return `${rem}s`;
+  }
+
   function humanizeSource(source) {
     if (window.CURRENT_LANG !== "ru") return source;
     const map = {
@@ -122,6 +168,14 @@
     return map[(source || "").toLowerCase()] || source;
   }
 
+  function isBenignCloudflaredLine(lower) {
+    return (
+      lower.includes("cannot determine default origin") ||
+      lower.includes("failed to initialize dns local resolver") ||
+      lower.includes("failed to refresh dns local resolver")
+    );
+  }
+
   function humanizeLogEntry(entry) {
     const isRu = window.CURRENT_LANG === "ru";
     const src = (entry.source || "").toLowerCase();
@@ -129,15 +183,15 @@
     const lower = raw.toLowerCase();
     const sourceLabel = humanizeSource(entry.source || "app");
 
-    if (!raw) return { visible: false, sourceLabel, text: "" };
+    if (!raw) return { visible: false, sourceLabel, text: "", level: "info" };
 
-    // Always surface important cloudflared events in clean mode; hide noisy technical boilerplate.
     if (src === "cloudflared") {
       const urlMatch = raw.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       if (urlMatch) {
         return {
           visible: true,
           sourceLabel,
+          level: "ok",
           text: isRu
             ? `Публичная ссылка готова: ${urlMatch[0]}`
             : `Public tunnel URL ready: ${urlMatch[0]}`
@@ -147,6 +201,7 @@
         return {
           visible: true,
           sourceLabel,
+          level: "ok",
           text: isRu
             ? "Соединение с Cloudflare установлено — туннель работает."
             : "Cloudflare tunnel connection registered and active."
@@ -160,10 +215,14 @@
         return {
           visible: true,
           sourceLabel,
+          level: "error",
           text: isRu
             ? "Не удалось подключиться к серверу Cloudflare (порт 7844 / DNS). Откройте «Настройки» → «Регион Cloudflare» → выберите «US» и перезапустите сервер."
             : "Could not reach Cloudflare edge (port 7844 / DNS). Open Settings → Cloudflare Region → select US and restart."
         };
+      }
+      if (isBenignCloudflaredLine(lower)) {
+        return { visible: false, sourceLabel, level: "info", text: raw };
       }
       if (
         lower.includes("failed") ||
@@ -173,38 +232,38 @@
         lower.includes("unauthorized") ||
         lower.includes("cannot ")
       ) {
-        if (lower.includes("cannot determine default origin")) {
-          return { visible: false, sourceLabel, text: raw };
-        }
         return {
           visible: true,
           sourceLabel,
+          level: "error",
           text: isRu ? `Ошибка Cloudflare: ${raw}` : raw
         };
       }
-      // Hide technical startup banners / ASCII boxes / verbose INF lines unless user toggles raw logs.
-      return { visible: false, sourceLabel, text: raw };
+      return { visible: false, sourceLabel, level: "info", text: raw };
     }
+
+    const level =
+      lower.includes("error") || lower.includes("failed") || lower.includes("ошибка") || lower.includes("не удалось")
+        ? "error"
+        : lower.includes("ready") || lower.includes("listening") || lower.includes("complete") || lower.includes("запущен") || lower.includes("готов")
+          ? "ok"
+          : "info";
 
     if (!isRu) {
-      return { visible: true, sourceLabel, text: raw };
+      return { visible: true, sourceLabel, level, text: raw };
     }
 
-    // Translate backend/supervisor/wizard English messages into plain Russian.
     let m;
     if ((m = raw.match(/^Starting cloudflared \((quick|custom) mode\): (.+)$/i))) {
       const modeName = m[1].toLowerCase() === "custom" ? "свой домен" : "быстрый туннель";
-      return {
-        visible: true,
-        sourceLabel,
-        text: `Запускаем cloudflared (${modeName})...`
-      };
+      return { visible: true, sourceLabel, level: "info", text: `Запускаем cloudflared (${modeName})...` };
     }
     if (lower.includes("waiting for cloudflare edge connection")) {
       const u = raw.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       return {
         visible: true,
         sourceLabel,
+        level: "info",
         text: u
           ? `Получена ссылка ${u[0]} — ждём подключения к Cloudflare edge...`
           : "Получена ссылка Quick Tunnel — ждём подключения к Cloudflare edge..."
@@ -214,140 +273,144 @@
       return {
         visible: true,
         sourceLabel,
+        level: "info",
         text: "Регион Auto заблокирован на порту 7844 — автоматически переключаемся на US..."
       };
     }
     if (lower.startsWith("stopping cloudflared")) {
-      return { visible: true, sourceLabel, text: "Останавливаем туннель Cloudflare..." };
+      return { visible: true, sourceLabel, level: "info", text: "Останавливаем туннель Cloudflare..." };
     }
     if (lower.includes("cloudflared.exe not found")) {
       return {
         visible: true,
         sourceLabel,
+        level: "error",
         text: "Не найден cloudflared.exe. Откройте «Мастер настройки» и нажмите «Установить cloudflared»."
       };
     }
     if ((m = raw.match(/^Reconnecting in (\d+)s \(attempt (\d+)\)/i))) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: `Переподключаемся через ${m[1]} сек (попытка №${m[2]})...`
-      };
+      return { visible: true, sourceLabel, level: "info", text: `Переподключаемся через ${m[1]} сек (попытка №${m[2]})...` };
     }
     if ((m = raw.match(/^cloudflared exited with status (.+)$/i))) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: `Туннель завершился (код: ${m[1]}).`
-      };
+      return { visible: true, sourceLabel, level: "error", text: `Туннель завершился (код: ${m[1]}).` };
     }
     if ((m = raw.match(/^Warning: could not attach cloudflared PID (\d+) to Job Object:/i))) {
-      return { visible: false, sourceLabel, text: raw };
+      return { visible: false, sourceLabel, level: "info", text: raw };
     }
     if ((m = raw.match(/^cloudflared already installed: (.+)$/i))) {
-      return { visible: true, sourceLabel, text: `cloudflared уже установлен: ${m[1]}` };
+      return { visible: true, sourceLabel, level: "ok", text: `cloudflared уже установлен: ${m[1]}` };
     }
     if (lower.includes("installing cloudflared via winget")) {
-      return { visible: true, sourceLabel, text: "Устанавливаем cloudflared через winget..." };
+      return { visible: true, sourceLabel, level: "info", text: "Устанавливаем cloudflared через winget..." };
     }
     if ((m = raw.match(/^cloudflared installed via winget: (.+)$/i))) {
-      return { visible: true, sourceLabel, text: `cloudflared успешно установлен: ${m[1]}` };
+      return { visible: true, sourceLabel, level: "ok", text: `cloudflared успешно установлен: ${m[1]}` };
     }
     if (lower.includes("falling back to direct download")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "winget недоступен — скачиваем cloudflared напрямую по HTTPS..."
-      };
+      return { visible: true, sourceLabel, level: "info", text: "winget недоступен — скачиваем cloudflared напрямую по HTTPS..." };
     }
     if ((m = raw.match(/^Downloading cloudflared from (.+)$/i))) {
-      return { visible: true, sourceLabel, text: "Скачиваем cloudflared с официального GitHub..." };
+      return { visible: true, sourceLabel, level: "info", text: "Скачиваем cloudflared с официального GitHub..." };
     }
     if ((m = raw.match(/^Download progress: (\d+%) \((\d+) MB\)/i))) {
-      return { visible: true, sourceLabel, text: `Загрузка: ${m[1]} (${m[2]} МБ)` };
+      return { visible: true, sourceLabel, level: "info", text: `Загрузка: ${m[1]} (${m[2]} МБ)` };
     }
     if ((m = raw.match(/^cloudflared downloaded to (.+)$/i))) {
-      return { visible: true, sourceLabel, text: `cloudflared скачан в ${m[1]}` };
+      return { visible: true, sourceLabel, level: "ok", text: `cloudflared скачан в ${m[1]}` };
     }
     if (lower.includes("[1/4] opening browser")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "[1/4] Открываем браузер для входа в Cloudflare..."
-      };
+      return { visible: true, sourceLabel, level: "info", text: "[1/4] Открываем браузер для входа в Cloudflare..." };
     }
     if (lower.includes("[1/4] cert.pem already exists")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "[1/4] Авторизация Cloudflare уже выполнена (cert.pem найден)."
-      };
+      return { visible: true, sourceLabel, level: "ok", text: "[1/4] Авторизация Cloudflare уже выполнена (cert.pem найден)." };
     }
     if ((m = raw.match(/^\[2\/4\] Checking tunnel '(.+)'/i))) {
-      return { visible: true, sourceLabel, text: `[2/4] Проверяем туннель «${m[1]}»...` };
+      return { visible: true, sourceLabel, level: "info", text: `[2/4] Проверяем туннель «${m[1]}»...` };
     }
     if ((m = raw.match(/^Creating tunnel '(.+)'/i))) {
-      return { visible: true, sourceLabel, text: `Создаём туннель «${m[1]}»...` };
+      return { visible: true, sourceLabel, level: "info", text: `Создаём туннель «${m[1]}»...` };
     }
     if (lower.includes("[3/4] fetching connector token")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "[3/4] Получаем токен туннеля и настраиваем DNS..."
-      };
+      return { visible: true, sourceLabel, level: "info", text: "[3/4] Получаем токен туннеля и настраиваем DNS..." };
     }
     if ((m = raw.match(/^DNS route configured for (.+)\.$/i))) {
-      return { visible: true, sourceLabel, text: `DNS-запись настроена для ${m[1]}.` };
+      return { visible: true, sourceLabel, level: "ok", text: `DNS-запись настроена для ${m[1]}.` };
     }
     if (lower.startsWith("dns route notice:")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "DNS-запись уже существует или требует проверки в панели Cloudflare."
-      };
+      return { visible: true, sourceLabel, level: "info", text: "DNS-запись уже существует или требует проверки в панели Cloudflare." };
     }
     if (lower.includes("[4/4] writing local cloudflare ingress")) {
-      return { visible: true, sourceLabel, text: "[4/4] Сохраняем конфиг config.yml..." };
+      return { visible: true, sourceLabel, level: "info", text: "[4/4] Сохраняем конфиг config.yml..." };
     }
     if ((m = raw.match(/^Tunnel setup complete! Config: (.+)$/i))) {
-      return { visible: true, sourceLabel, text: `Готово! Туннель настроен: ${m[1]}` };
+      return { visible: true, sourceLabel, level: "ok", text: `Готово! Туннель настроен: ${m[1]}` };
     }
     if (raw.startsWith("Missing ") && raw.includes("config.yml")) {
-      return {
-        visible: true,
-        sourceLabel,
-        text: "Не найден config.yml. Сначала настройте домен во вкладке «Мастер настройки»."
-      };
+      return { visible: true, sourceLabel, level: "error", text: "Не найден config.yml. Сначала настройте домен во вкладке «Мастер настройки»." };
     }
     if (lower.startsWith("failed to spawn cloudflared")) {
-      return { visible: true, sourceLabel, text: `Не удалось запустить cloudflared: ${raw}` };
+      return { visible: true, sourceLabel, level: "error", text: `Не удалось запустить cloudflared: ${raw}` };
     }
 
-    return { visible: true, sourceLabel, text: raw };
+    return { visible: true, sourceLabel, level, text: raw };
   }
 
   function renderLogList(entries, boxId, emptyKey, respectCleanFilter) {
     const query = respectCleanFilter ? logSearchQuery.trim().toLowerCase() : "";
-    const lines = [];
+    const box = byId(boxId);
+    const plainLines = [];
+    const frag = document.createDocumentFragment();
+
     for (const entry of entries) {
       const h = humanizeLogEntry(entry);
       if (respectCleanFilter && !showRawLogs && !h.visible) continue;
       if (!h.text) continue;
       const formatted = `[${entry.ts}] [${h.sourceLabel}] ${h.text}`;
-      if (query && !formatted.toLowerCase().includes(query) && !String(entry.line || "").toLowerCase().includes(query)) {
+      if (
+        query &&
+        !formatted.toLowerCase().includes(query) &&
+        !String(entry.line || "").toLowerCase().includes(query)
+      ) {
         continue;
       }
-      lines.push(formatted);
+      plainLines.push(formatted);
+
+      const row = document.createElement("div");
+      const srcKey = (entry.source || "app").toLowerCase();
+      row.className = "log-line" + (h.level === "error" ? " is-error" : h.level === "ok" ? " is-ok" : "");
+
+      const tsSpan = document.createElement("span");
+      tsSpan.className = "log-ts";
+      tsSpan.textContent = entry.ts || "";
+
+      const srcSpan = document.createElement("span");
+      let badgeCls = `src-${srcKey}`;
+      if (h.level === "error") badgeCls = "src-error";
+      else if (h.level === "ok" && srcKey === "cloudflared") badgeCls = "src-ok";
+      srcSpan.className = `log-src ${badgeCls}`;
+      srcSpan.textContent = h.sourceLabel;
+
+      const msgSpan = document.createElement("span");
+      msgSpan.className = "log-msg";
+      msgSpan.textContent = h.text;
+
+      row.append(tsSpan, srcSpan, msgSpan);
+      frag.appendChild(row);
     }
-    const box = byId(boxId);
-    if (lines.length === 0) {
-      if (query && entries.length > 0) {
-        box.textContent = window.t("empty_filtered");
-      } else {
-        box.textContent = emptyKey ? window.t(emptyKey) : "";
-      }
+
+    box.dataset.plainText = plainLines.join("\n");
+    box.textContent = "";
+    if (plainLines.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "log-empty";
+      empty.textContent = query && entries.length > 0
+        ? window.t("empty_filtered")
+        : emptyKey
+          ? window.t(emptyKey)
+          : "";
+      box.appendChild(empty);
     } else {
-      box.textContent = lines.join("\n");
+      box.appendChild(frag);
       box.scrollTop = box.scrollHeight;
     }
   }
@@ -379,33 +442,41 @@
     const banner = byId("status-banner");
     const bannerText = byId("status-banner-text");
     const ts = snap.tunnel_status || {};
+    let stateAttr = "stopped";
 
     if (!snap.http_running) {
       if (ts.state === "error") {
         banner.className = "status-banner banner-error";
         bannerText.textContent = window.t("banner_error");
+        stateAttr = "error";
       } else {
         banner.className = "status-banner banner-stopped";
         bannerText.textContent = window.t("banner_stopped");
+        stateAttr = "stopped";
       }
     } else if (ts.state === "starting") {
       banner.className = "status-banner banner-starting";
       bannerText.textContent = window.t("banner_starting");
+      stateAttr = "starting";
     } else if (ts.state === "reconnecting") {
       banner.className = "status-banner banner-starting";
       bannerText.textContent = window.t("banner_reconnecting");
+      stateAttr = "starting";
     } else if (ts.state === "error") {
       banner.className = "status-banner banner-error";
       bannerText.textContent = window.t("banner_error");
+      stateAttr = "error";
     } else if (ts.state === "running") {
       banner.className = "status-banner banner-running";
       bannerText.textContent = window.t("banner_running_tunnel");
+      stateAttr = "running";
     } else {
       banner.className = "status-banner banner-running";
       bannerText.textContent = window.t("banner_running_local");
+      stateAttr = "running";
     }
+    document.body.dataset.serverState = stateAttr;
 
-    // Mode explanation hint
     const hintKey =
       selectedMode === "custom"
         ? "hint_mode_custom"
@@ -414,11 +485,8 @@
           : "hint_mode_quick";
     byId("mode-hint").textContent = window.t(hintKey);
 
-    // Auth mode toggle & contextual safety hint
-    const onBtn = byId("btn-auth-on");
-    const offBtn = byId("btn-auth-off");
-    onBtn.classList.toggle("active", Boolean(snap.auth_enabled));
-    offBtn.classList.toggle("active", !snap.auth_enabled);
+    byId("btn-auth-on").classList.toggle("active", Boolean(snap.auth_enabled));
+    byId("btn-auth-off").classList.toggle("active", !snap.auth_enabled);
 
     const authHint = byId("auth-mode-hint");
     const isPublic = selectedMode !== "local" || ts.state === "running";
@@ -433,9 +501,15 @@
       authHint.className = "control-hint hint-safe";
     }
 
-    // Dim token controls when No-Token mode is active
-    const tokenControls = byId("token-controls");
-    tokenControls.classList.toggle("token-disabled", !snap.auth_enabled);
+    const ro = Boolean(snap.config && snap.config.read_only_mode);
+    byId("btn-ro-on").classList.toggle("active", ro);
+    byId("btn-ro-off").classList.toggle("active", !ro);
+    byId("sidebar-ro-badge").classList.toggle("hidden", !ro);
+    const safetyHint = byId("safety-mode-hint");
+    safetyHint.textContent = window.t(ro ? "hint_safety_ro" : "hint_safety_full");
+    safetyHint.className = "control-hint " + (ro ? "hint-warn" : "muted");
+
+    byId("token-controls").classList.toggle("token-disabled", !snap.auth_enabled);
     byId("auth-status-note").textContent = snap.auth_enabled
       ? window.t("auth_enabled_note")
       : window.t("token_disabled_note");
@@ -445,6 +519,10 @@
     state = snap;
     if (!snap) return;
 
+    if (snap.config && snap.config.theme) {
+      applyTheme(snap.config.theme);
+    }
+
     byId("version-badge").textContent = "v" + snap.version;
     byId("stat-server-val").textContent = "127.0.0.1:" + snap.http_port;
 
@@ -452,9 +530,11 @@
     if (snap.http_running) {
       srvPill.textContent = window.t("status_running");
       srvPill.className = "stat-pill pill-running";
+      byId("stat-uptime").textContent = window.t("uptime_fmt", { u: formatUptime(snap.uptime_secs) });
     } else {
       srvPill.textContent = window.t("status_stopped");
       srvPill.className = "stat-pill pill-stopped";
+      byId("stat-uptime").textContent = "";
     }
 
     const tInfo = tunnelStatusDisplay(snap.tunnel_status);
@@ -493,12 +573,12 @@
     byId("env-cf-path").textContent = snap.cloudflared_path || "";
     byId("cf-ready-row").classList.toggle("hidden", !snap.cloudflared_installed);
     byId("cf-install-row").classList.toggle("hidden", Boolean(snap.cloudflared_installed));
-    byId("data-dir-path").textContent = snap.app_data_dir ? snap.app_data_dir : "";
+    byId("data-dir-path").textContent = snap.app_data_dir || "";
 
     if (!settingsDirty) {
       populateSettingsForm(snap.config, snap.tool_counts_by_group || {});
-      if (snap.config.mode === "custom" || snap.config.mode === "quick") {
-        if (selectedMode !== "local") selectedMode = snap.config.mode;
+      if (snap.config.mode === "custom" || snap.config.mode === "quick" || snap.config.mode === "local") {
+        selectedMode = snap.config.mode;
       }
       updateModeButtons();
     }
@@ -521,7 +601,7 @@
 
   function populateSettingsForm(cfg, counts) {
     byId("cfg-port").value = cfg.port;
-    byId("cfg-mode").value = cfg.mode;
+    byId("cfg-mode").value = cfg.mode || "quick";
     byId("cfg-protocol").value = cfg.cf_protocol;
     byId("cfg-region").value = cfg.cf_region ?? "us";
     byId("cfg-hostname").value = cfg.hostname || "";
@@ -530,6 +610,8 @@
     byId("cfg-read-only").checked = Boolean(cfg.read_only_mode);
     byId("cfg-auto-restart").checked = Boolean(cfg.auto_restart);
     byId("cfg-auto-start-server").checked = Boolean(cfg.auto_start_server);
+    byId("cfg-start-minimized").checked = cfg.start_minimized_on_autostart !== false;
+    byId("cfg-auto-check-updates").checked = cfg.auto_check_updates !== false;
     if (state && typeof state.autostart_enabled === "boolean") {
       byId("cfg-autostart").checked = state.autostart_enabled;
     }
@@ -547,8 +629,9 @@
     const grid = byId("tool-groups-grid");
     grid.textContent = "";
     TOOL_GROUPS.forEach((group) => {
+      const enabled = cfg.enabled_groups ? Boolean(cfg.enabled_groups[group]) : true;
       const label = document.createElement("label");
-      label.className = "group-tile";
+      label.className = "group-tile" + (enabled ? " is-enabled" : "");
 
       const info = document.createElement("div");
       info.className = "group-tile-info";
@@ -561,17 +644,23 @@
       count.className = "group-tile-count";
       count.textContent = window.t("tools_count_fmt", { n: counts[group] ?? 0 });
 
-      info.appendChild(name);
-      info.appendChild(count);
+      info.append(name, count);
 
+      const sw = document.createElement("span");
+      sw.className = "toggle-switch";
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.id = "grp-" + group;
-      cb.checked = cfg.enabled_groups ? Boolean(cfg.enabled_groups[group]) : true;
-      cb.addEventListener("change", () => { settingsDirty = true; });
+      cb.checked = enabled;
+      const track = document.createElement("span");
+      track.className = "toggle-track";
+      cb.addEventListener("change", () => {
+        label.classList.toggle("is-enabled", cb.checked);
+        setSettingsDirty(true);
+      });
+      sw.append(cb, track);
 
-      label.appendChild(info);
-      label.appendChild(cb);
+      label.append(info, sw);
       grid.appendChild(label);
     });
   }
@@ -579,8 +668,10 @@
   function readSettingsForm() {
     const base = state ? JSON.parse(JSON.stringify(state.config)) : {};
     base.language = window.CURRENT_LANG;
+    base.theme = currentTheme;
     base.port = parseInt(byId("cfg-port").value, 10) || 8000;
-    base.mode = byId("cfg-mode").value === "custom" ? "custom" : "quick";
+    const modeVal = byId("cfg-mode").value;
+    base.mode = modeVal === "custom" || modeVal === "local" ? modeVal : "quick";
     base.cf_protocol = byId("cfg-protocol").value || "http2";
     base.cf_region = byId("cfg-region").value;
     base.hostname = byId("cfg-hostname").value.trim();
@@ -589,6 +680,8 @@
     base.read_only_mode = byId("cfg-read-only").checked;
     base.auto_restart = byId("cfg-auto-restart").checked;
     base.auto_start_server = byId("cfg-auto-start-server").checked;
+    base.start_minimized_on_autostart = byId("cfg-start-minimized").checked;
+    base.auto_check_updates = byId("cfg-auto-check-updates").checked;
     base.minimize_to_tray = byId("cfg-minimize-tray").checked;
     base.vision_max_memory_mb = parseInt(byId("cfg-vision-mb").value, 10) || 64;
     base.vision_ttl_secs = parseInt(byId("cfg-vision-ttl").value, 10) || 300;
@@ -738,8 +831,22 @@
     try {
       const res = await invoke("check_for_updates");
       if (res && res.update_available) {
+        latestUpdateInfo = res;
         latestReleaseUrl = res.release_url || "";
+        byId("update-ver-pill").textContent = `v${res.current_version} → v${res.latest_version}`;
         byId("update-banner-text").textContent = window.t("update_available_fmt", { v: res.latest_version });
+
+        const notes = (res.release_notes || "").trim();
+        byId("update-notes").textContent = notes;
+        byId("update-notes").classList.add("hidden");
+        byId("btn-toggle-notes").classList.toggle("hidden", !notes);
+
+        const installBtn = byId("btn-install-update");
+        installBtn.classList.toggle("hidden", !res.can_self_update);
+        installBtn.disabled = false;
+        installBtn.textContent = window.t("btn_install_update");
+
+        byId("update-progress-wrap").classList.add("hidden");
         byId("update-banner").classList.remove("hidden");
       } else if (!silent && res) {
         showToast(window.t("update_up_to_date", { v: res.current_version }));
@@ -749,10 +856,28 @@
     }
   }
 
+  async function installUpdateAction() {
+    if (!latestUpdateInfo || !latestUpdateInfo.can_self_update) return;
+    const btn = byId("btn-install-update");
+    btn.disabled = true;
+    btn.textContent = window.t("btn_updating");
+    byId("update-progress-wrap").classList.remove("hidden");
+    byId("update-progress-fill").style.width = "3%";
+    byId("update-progress-label").textContent = window.t("btn_updating");
+    try {
+      await invoke("install_update", { info: latestUpdateInfo });
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = window.t("btn_install_update");
+      byId("update-progress-label").textContent = window.t("update_install_err", { e: String(err) });
+      showToast(window.t("update_install_err", { e: String(err) }), true);
+    }
+  }
+
   async function setAuthMode(enabled) {
     try {
       const snap = await invoke("set_auth_enabled", { enabled });
-      settingsDirty = false;
+      setSettingsDirty(false);
       renderStatus(snap);
       showToast(window.t(enabled ? "toast_auth_on" : "toast_auth_off"));
       await refreshLogs();
@@ -761,12 +886,35 @@
     }
   }
 
+  async function setReadOnlyMode(enabled) {
+    try {
+      const snap = await invoke("set_read_only", { enabled });
+      setSettingsDirty(false);
+      renderStatus(snap);
+      showToast(window.t(enabled ? "toast_ro_on" : "toast_ro_off"));
+      await refreshLogs();
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  }
+
+  async function setConnectionMode(mode) {
+    selectedMode = mode;
+    updateModeButtons();
+    try {
+      const snap = await invoke("set_mode", { mode });
+      if (!settingsDirty) byId("cfg-mode").value = mode;
+      renderStatus(snap);
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  }
+
   async function startServerAction() {
     const startTunnel = selectedMode !== "local";
-    const modeOverride = selectedMode === "local" ? null : selectedMode;
     try {
       byId("btn-start-stop").disabled = true;
-      const snap = await invoke("start_server", { startTunnel, modeOverride });
+      const snap = await invoke("start_server", { startTunnel, modeOverride: selectedMode });
       renderStatus(snap);
       showToast(window.t("toast_started"));
     } catch (err) {
@@ -790,6 +938,18 @@
     }
   }
 
+  async function saveSettingsAction() {
+    try {
+      const cfg = readSettingsForm();
+      const snap = await invoke("save_settings", { config: cfg });
+      setSettingsDirty(false);
+      renderStatus(snap);
+      showToast(window.t("toast_saved"));
+    } catch (err) {
+      showToast(String(err), true);
+    }
+  }
+
   function wireEvents() {
     // Sidebar tabs
     document.querySelectorAll(".nav-btn").forEach((btn) => {
@@ -809,6 +969,7 @@
     // Language switch
     const switchLang = async (lang) => {
       window.applyI18n(lang);
+      setSettingsDirty(settingsDirty);
       populateAuditGroupFilter();
       renderAuditTable();
       renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
@@ -817,24 +978,45 @@
         const cfg = readSettingsForm();
         cfg.language = lang;
         const snap = await invoke("save_settings", { config: cfg });
-        settingsDirty = false;
+        setSettingsDirty(false);
         renderStatus(snap);
       }
     };
     byId("lang-en").addEventListener("click", () => switchLang("en"));
     byId("lang-ru").addEventListener("click", () => switchLang("ru"));
 
-    // Mode bar
-    document.querySelectorAll("[data-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        selectedMode = btn.dataset.mode;
-        updateModeButtons();
-      });
+    // Theme toggle
+    byId("btn-theme-toggle").addEventListener("click", async () => {
+      const next = currentTheme === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try {
+        await invoke("set_theme", { theme: next });
+        if (state && state.config) state.config.theme = next;
+      } catch (err) {
+        showToast(String(err), true);
+      }
     });
 
-    // 1-click Auth toggle
+    // Update banner buttons
+    byId("btn-toggle-notes").addEventListener("click", () => {
+      byId("update-notes").classList.toggle("hidden");
+    });
+    byId("btn-install-update").addEventListener("click", installUpdateAction);
+    byId("btn-open-update").addEventListener("click", () => {
+      if (latestReleaseUrl) invoke("open_url", { url: latestReleaseUrl });
+    });
+    byId("btn-dismiss-update").addEventListener("click", () => {
+      byId("update-banner").classList.add("hidden");
+    });
+
+    // Dashboard controls
+    document.querySelectorAll("[data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => setConnectionMode(btn.dataset.mode));
+    });
     byId("btn-auth-on").addEventListener("click", () => setAuthMode(true));
     byId("btn-auth-off").addEventListener("click", () => setAuthMode(false));
+    byId("btn-ro-off").addEventListener("click", () => setReadOnlyMode(false));
+    byId("btn-ro-on").addEventListener("click", () => setReadOnlyMode(true));
 
     // Start / Stop / Restart / Quit
     byId("btn-start-stop").addEventListener("click", () => {
@@ -848,12 +1030,12 @@
     byId("btn-quit").addEventListener("click", () => invoke("quit_app"));
 
     // URL & Health & Token
-    byId("btn-copy-url").addEventListener("click", () => copyText(byId("public-url-input").value));
-    byId("btn-copy-mcp").addEventListener("click", () => {
-      if (state && state.snippets) copyText(state.snippets.mcp_url, window.t("toast_copied_mcp"));
+    byId("btn-copy-url").addEventListener("click", (e) => copyText(byId("public-url-input").value, null, e.currentTarget));
+    byId("btn-copy-mcp").addEventListener("click", (e) => {
+      if (state && state.snippets) copyText(state.snippets.mcp_url, window.t("toast_copied_mcp"), e.currentTarget);
     });
-    byId("btn-copy-sse").addEventListener("click", () => {
-      if (state && state.snippets) copyText(state.snippets.sse_url, window.t("toast_copied_sse"));
+    byId("btn-copy-sse").addEventListener("click", (e) => {
+      if (state && state.snippets) copyText(state.snippets.sse_url, window.t("toast_copied_sse"), e.currentTarget);
     });
     byId("btn-check-health").addEventListener("click", async () => {
       const out = byId("health-result");
@@ -888,16 +1070,13 @@
         btn.disabled = false;
       }
     });
-    byId("btn-open-update").addEventListener("click", () => {
-      if (latestReleaseUrl) invoke("open_url", { url: latestReleaseUrl });
-    });
     byId("btn-toggle-token").addEventListener("click", () => {
       tokenVisible = !tokenVisible;
       byId("token-input").type = tokenVisible ? "text" : "password";
       byId("btn-toggle-token").textContent = window.t(tokenVisible ? "btn_hide" : "btn_show");
       refreshSnippetPreview();
     });
-    byId("btn-copy-token").addEventListener("click", () => copyText(byId("token-input").value));
+    byId("btn-copy-token").addEventListener("click", (e) => copyText(byId("token-input").value, null, e.currentTarget));
     byId("btn-regen-token").addEventListener("click", async () => {
       if (!confirm(window.t("confirm_regen"))) return;
       try {
@@ -917,8 +1096,8 @@
         refreshSnippetPreview();
       });
     });
-    byId("btn-copy-snippet").addEventListener("click", () => {
-      if (state) copyText(buildSnippetText(state, activeSnippet, false));
+    byId("btn-copy-snippet").addEventListener("click", (e) => {
+      if (state) copyText(buildSnippetText(state, activeSnippet, false), null, e.currentTarget);
     });
 
     // Setup Wizard
@@ -949,7 +1128,7 @@
       btn.disabled = true;
       try {
         const snap = await invoke("setup_custom_domain_cmd", { hostname, tunnelName, region });
-        settingsDirty = false;
+        setSettingsDirty(false);
         selectedMode = "custom";
         renderStatus(snap);
         showToast(window.t("toast_custom_ready"));
@@ -961,7 +1140,7 @@
     });
     byId("btn-clear-setup-log").addEventListener("click", () => {
       rawSetupEntries = [];
-      byId("setup-log").textContent = "";
+      renderLogList(rawSetupEntries, "setup-log", null, false);
     });
 
     // Logs & Audit
@@ -998,21 +1177,32 @@
       auditErrorsOnly = Boolean(e.target.checked);
       renderAuditTable();
     });
-    byId("btn-copy-logs").addEventListener("click", () => copyText(byId("live-log-box").textContent));
+    byId("btn-copy-logs").addEventListener("click", (e) => copyText(byId("live-log-box").dataset.plainText || "", null, e.currentTarget));
     byId("btn-clear-logs").addEventListener("click", () => {
       rawLogEntries = [];
       renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
     });
     byId("btn-refresh-audit").addEventListener("click", refreshAudit);
 
+    const exportAudit = async (format) => {
+      try {
+        const path = await invoke("export_audit_log", { format });
+        showToast(window.t("toast_exported_fmt", { p: path }));
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    };
+    byId("btn-export-audit-json").addEventListener("click", () => exportAudit("json"));
+    byId("btn-export-audit-csv").addEventListener("click", () => exportAudit("csv"));
+
     // Sync region selector between Setup Wizard and Settings
     byId("wiz-region").addEventListener("change", (e) => {
       byId("cfg-region").value = e.target.value;
-      settingsDirty = true;
+      setSettingsDirty(true);
     });
     byId("cfg-region").addEventListener("change", (e) => {
       byId("wiz-region").value = e.target.value;
-      settingsDirty = true;
+      setSettingsDirty(true);
     });
 
     // Tool-group 1-click presets
@@ -1021,16 +1211,21 @@
         const enabledSet = new Set(TOOL_PRESETS[btn.dataset.preset] || TOOL_GROUPS);
         TOOL_GROUPS.forEach((group) => {
           const cb = byId("grp-" + group);
-          if (cb) cb.checked = enabledSet.has(group);
+          if (cb) {
+            cb.checked = enabledSet.has(group);
+            const tile = cb.closest(".group-tile");
+            if (tile) tile.classList.toggle("is-enabled", cb.checked);
+          }
         });
-        settingsDirty = true;
+        setSettingsDirty(true);
       });
     });
 
     // Windows sign-in autostart applies immediately via HKCU Run registry key
     byId("cfg-autostart").addEventListener("change", async (e) => {
       try {
-        const snap = await invoke("set_autostart_cmd", { enabled: Boolean(e.target.checked) });
+        const minimized = byId("cfg-start-minimized").checked;
+        const snap = await invoke("set_autostart_cmd", { enabled: Boolean(e.target.checked), minimized });
         renderStatus(snap);
       } catch (err) {
         e.target.checked = !e.target.checked;
@@ -1038,24 +1233,32 @@
       }
     });
 
-    // Settings
+    // Settings dirty tracking
     document.querySelectorAll("#tab-settings input, #tab-settings select").forEach((el) => {
       if (el.id === "cfg-autostart") return;
-      el.addEventListener("change", () => { settingsDirty = true; });
+      el.addEventListener("change", () => setSettingsDirty(true));
     });
     byId("btn-check-updates").addEventListener("click", () => checkForUpdates(false));
-    byId("btn-save-settings").addEventListener("click", async () => {
-      try {
-        const cfg = readSettingsForm();
-        const snap = await invoke("save_settings", { config: cfg });
-        settingsDirty = false;
-        renderStatus(snap);
-        showToast(window.t("toast_saved"));
-      } catch (err) {
-        showToast(String(err), true);
+    byId("btn-save-settings").addEventListener("click", saveSettingsAction);
+    byId("btn-open-data-dir").addEventListener("click", () => invoke("open_data_dir"));
+
+    // Keyboard shortcuts: Ctrl+S saves Settings, Ctrl+F focuses active search box on Logs/Audit
+    document.addEventListener("keydown", (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = (e.key || "").toLowerCase();
+      if (key === "s" && byId("tab-settings").classList.contains("active")) {
+        e.preventDefault();
+        saveSettingsAction();
+      } else if (key === "f" && byId("tab-logs").classList.contains("active")) {
+        e.preventDefault();
+        const auditVisible = !byId("subtab-audit").classList.contains("hidden");
+        const target = byId(auditVisible ? "audit-search" : "log-search");
+        if (target) {
+          target.focus();
+          target.select();
+        }
       }
     });
-    byId("btn-open-data-dir").addEventListener("click", () => invoke("open_data_dir"));
   }
 
   async function init() {
@@ -1084,16 +1287,27 @@
       else refreshStatus();
     });
 
+    await listen("update-progress", (event) => {
+      const p = event.payload;
+      if (!p) return;
+      byId("update-progress-wrap").classList.remove("hidden");
+      byId("update-progress-fill").style.width = `${Math.max(0, Math.min(100, p.percent || 0))}%`;
+      byId("update-progress-label").textContent = p.message || p.stage || "";
+    });
+
     try {
       const snap = await invoke("get_status");
       window.applyI18n((snap.config && snap.config.language) || "en");
+      applyTheme((snap.config && snap.config.theme) || "dark");
       renderStatus(snap);
+      if (!snap.config || snap.config.auto_check_updates !== false) {
+        setTimeout(() => checkForUpdates(true), 4000);
+      }
     } catch (err) {
       window.applyI18n("en");
       showToast(String(err), true);
     }
     await refreshLogs();
-    setTimeout(() => checkForUpdates(true), 4000);
 
     setInterval(() => {
       if (state && state.http_running) {

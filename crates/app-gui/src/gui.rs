@@ -17,10 +17,101 @@ use tracing_subscriber::EnvFilter;
 use tunnel_mgr::{TunnelLogEntry, install_cloudflared, setup_custom_domain_tunnel};
 
 use crate::runtime::{AppRuntime, AppStatusSnapshot};
+use crate::updater::{self, UpdateInfo};
 
 struct GuiState {
     runtime: Arc<AppRuntime>,
     quitting: Arc<AtomicBool>,
+    updating: Arc<AtomicBool>,
+}
+
+fn copy_to_system_clipboard(text: &str) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+        };
+
+        const CF_UNICODETEXT: u32 = 13;
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes_len = wide.len() * std::mem::size_of::<u16>();
+
+        // SAFETY: Standard Win32 clipboard transfer using a freshly allocated GMEM_MOVEABLE buffer.
+        // Once SetClipboardData succeeds, the OS owns the handle; otherwise we close without freeing.
+        unsafe {
+            OpenClipboard(None).map_err(|e| anyhow::anyhow!("OpenClipboard failed: {e}"))?;
+            let result = (|| -> Result<()> {
+                EmptyClipboard().map_err(|e| anyhow::anyhow!("EmptyClipboard failed: {e}"))?;
+                let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes_len)
+                    .map_err(|e| anyhow::anyhow!("GlobalAlloc failed: {e}"))?;
+                let ptr = GlobalLock(hmem) as *mut u16;
+                if ptr.is_null() {
+                    anyhow::bail!("GlobalLock returned null");
+                }
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                let _ = GlobalUnlock(hmem);
+                SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0)))
+                    .map_err(|e| anyhow::anyhow!("SetClipboardData failed: {e}"))?;
+                Ok(())
+            })();
+            let _ = CloseClipboard();
+            result
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Ok(())
+    }
+}
+
+fn update_tray_tooltip(app: &AppHandle, snap: &AppStatusSnapshot) {
+    let Some(tray) = app.tray_by_id("main-tray") else {
+        return;
+    };
+    let is_ru = snap.config.language == "ru";
+    let status_part = if !snap.http_running {
+        if is_ru {
+            "Остановлен"
+        } else {
+            "Stopped"
+        }
+    } else if !snap.public_url.is_empty() {
+        if is_ru {
+            "Туннель активен"
+        } else {
+            "Tunnel Live"
+        }
+    } else if is_ru {
+        "Локально"
+    } else {
+        "Local"
+    };
+    let ro_part = if snap.config.read_only_mode {
+        if is_ru {
+            " · Только чтение"
+        } else {
+            " · Read-Only"
+        }
+    } else {
+        ""
+    };
+    let tip = format!(
+        "Universal OS MCP v{} — {status_part}{ro_part}",
+        snap.version
+    );
+    let _ = tray.set_tooltip(Some(tip));
+}
+
+fn emit_status(app: &AppHandle, state: &GuiState) -> AppStatusSnapshot {
+    let snap = state.runtime.status_snapshot();
+    update_tray_tooltip(app, &snap);
+    let _ = app.emit("status-updated", &snap);
+    snap
 }
 
 fn restore_main_window(app: &AppHandle) {
@@ -65,8 +156,7 @@ async fn start_server(
         .start_stack(start_tunnel, mode_override.as_deref())
         .await
         .map_err(|e| format!("{e:#}"))?;
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
+    let snap = emit_status(&app, &state);
     Ok(snap)
 }
 
@@ -76,9 +166,7 @@ async fn stop_server(
     state: State<'_, GuiState>,
 ) -> std::result::Result<AppStatusSnapshot, String> {
     state.runtime.stop_stack().await;
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
 }
 
 #[tauri::command]
@@ -91,9 +179,46 @@ fn save_settings(
         .runtime
         .update_config(config)
         .map_err(|e| format!("{e:#}"))?;
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn set_mode(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    mode: String,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .set_mode(&mode)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn set_read_only(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    enabled: bool,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .set_read_only(enabled)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn set_theme(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    theme: String,
+) -> std::result::Result<AppStatusSnapshot, String> {
+    state
+        .runtime
+        .set_theme(&theme)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(emit_status(&app, &state))
 }
 
 #[tauri::command]
@@ -106,9 +231,7 @@ fn set_auth_enabled(
         .runtime
         .set_auth_enabled(enabled)
         .map_err(|e| format!("{e:#}"))?;
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
 }
 
 #[tauri::command]
@@ -120,9 +243,19 @@ fn regenerate_auth_token(
         .runtime
         .regenerate_auth_token()
         .map_err(|e| format!("{e:#}"))?;
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
+}
+
+#[tauri::command]
+fn export_audit_log(
+    state: State<'_, GuiState>,
+    format: String,
+) -> std::result::Result<String, String> {
+    let path = state
+        .runtime
+        .export_audit_log(&format)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
@@ -212,9 +345,7 @@ async fn setup_custom_domain_cmd(
         .update_config(cfg)
         .map_err(|e| format!("{e:#}"))?;
 
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
 }
 
 #[tauri::command]
@@ -262,8 +393,11 @@ fn set_autostart_cmd(
     app: AppHandle,
     state: State<'_, GuiState>,
     enabled: bool,
+    minimized: Option<bool>,
 ) -> std::result::Result<AppStatusSnapshot, String> {
-    crate::autostart::set_autostart_enabled(enabled).map_err(|e| format!("{e:#}"))?;
+    let min_flag =
+        minimized.unwrap_or_else(|| state.runtime.config_snapshot().start_minimized_on_autostart);
+    crate::autostart::set_autostart_enabled(enabled, min_flag).map_err(|e| format!("{e:#}"))?;
     let msg = match (state.runtime.is_ru(), enabled) {
         (true, true) => "Автозапуск с Windows включён.",
         (true, false) => "Автозапуск с Windows отключён.",
@@ -271,9 +405,7 @@ fn set_autostart_cmd(
         (false, false) => "Windows sign-in autostart disabled.",
     };
     emit_app_log(&app, &state.runtime, "app", msg);
-    let snap = state.runtime.status_snapshot();
-    let _ = app.emit("status-updated", &snap);
-    Ok(snap)
+    Ok(emit_status(&app, &state))
 }
 
 fn extract_https_host(url: &str) -> Option<String> {
@@ -355,58 +487,65 @@ async fn check_external_health(
     }))
 }
 
-fn parse_semver(tag: &str) -> Option<(u64, u64, u64)> {
-    let clean = tag.trim().trim_start_matches(['v', 'V']);
-    let core = clean.split('-').next()?;
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next().unwrap_or("0").parse().ok()?;
-    let patch = parts.next().unwrap_or("0").parse().ok()?;
-    Some((major, minor, patch))
+#[tauri::command]
+async fn check_for_updates() -> std::result::Result<UpdateInfo, String> {
+    updater::check_latest_release()
+        .await
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
-async fn check_for_updates() -> std::result::Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent(format!("UniversalOSMCP/{APP_VERSION}"))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .get("https://api.github.com/repos/nnnnllop/universal-os-mcp-rs/releases/latest")
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| format!("GitHub update check failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("GitHub API returned HTTP {}", resp.status()));
+async fn install_update(
+    app: AppHandle,
+    state: State<'_, GuiState>,
+    info: UpdateInfo,
+) -> std::result::Result<(), String> {
+    if state.updating.swap(true, Ordering::SeqCst) {
+        return Err("An update is already in progress.".to_string());
     }
-    let data: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("invalid GitHub response: {e}"))?;
-    let latest_tag = data
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let release_url = data
-        .get("html_url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/nnnnllop/universal-os-mcp-rs/releases/latest")
-        .to_string();
-    let current = parse_semver(APP_VERSION);
-    let latest = parse_semver(&latest_tag);
-    let update_available = match (current, latest) {
-        (Some(c), Some(l)) => l > c,
-        _ => false,
+    let is_ru = state.runtime.is_ru();
+    let paths = state.runtime.paths.clone();
+    let app_prog = app.clone();
+
+    let staged = match updater::download_and_verify_update(&paths, &info, is_ru, move |progress| {
+        let _ = app_prog.emit("update-progress", progress);
+    })
+    .await
+    {
+        Ok(p) => p,
+        Err(err) => {
+            state.updating.store(false, Ordering::SeqCst);
+            return Err(format!("{err:#}"));
+        }
     };
-    Ok(serde_json::json!({
-        "current_version": APP_VERSION,
-        "latest_version": latest_tag.trim_start_matches(['v', 'V']),
-        "update_available": update_available,
-        "release_url": release_url,
-    }))
+
+    state.quitting.store(true, Ordering::SeqCst);
+    let _ = app.emit(
+        "update-progress",
+        updater::UpdateProgress {
+            stage: "restarting".to_string(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            percent: 100,
+            message: if is_ru {
+                "Останавливаем сервер и устанавливаем обновление..."
+            } else {
+                "Stopping server and installing update..."
+            }
+            .to_string(),
+        },
+    );
+
+    state.runtime.shutdown_all().await;
+
+    if let Err(err) = updater::spawn_windows_self_replace(&staged, &paths, false) {
+        state.quitting.store(false, Ordering::SeqCst);
+        state.updating.store(false, Ordering::SeqCst);
+        return Err(format!("{err:#}"));
+    }
+
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -436,7 +575,7 @@ fn quit_app(app: AppHandle) {
     trigger_clean_quit(app);
 }
 
-pub fn run_gui() -> Result<()> {
+pub fn run_gui(start_minimized: bool) -> Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -447,43 +586,64 @@ pub fn run_gui() -> Result<()> {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             restore_main_window(app);
         }))
-        .setup(|app| {
+        .setup(move |app| {
             // BrowserManager::new spawns an idle reaper task, so build AppRuntime
             // inside Tauri's active Tokio runtime context (and only after single-instance check).
             let paths = AppPaths::default_app_paths();
+            updater::cleanup_old_update_artifacts(&paths);
             let runtime =
                 tauri::async_runtime::block_on(async move { AppRuntime::build(paths, None) })?;
             let quitting = Arc::new(AtomicBool::new(false));
+            let updating = Arc::new(AtomicBool::new(false));
 
             app.manage(GuiState {
                 runtime: Arc::clone(&runtime),
                 quitting: Arc::clone(&quitting),
+                updating,
             });
 
-            // Forward tunnel status and log events to the WebView.
+            // Forward tunnel status and log events to the WebView and keep tray tooltip in sync.
             let mut rx = runtime.tunnel.subscribe();
             let handle_evt = app.handle().clone();
+            let rt_evt = Arc::clone(&runtime);
             tauri::async_runtime::spawn(async move {
                 while let Ok(evt) = rx.recv().await {
+                    if matches!(evt, tunnel_mgr::TunnelEvent::Status(_)) {
+                        update_tray_tooltip(&handle_evt, &rt_evt.status_snapshot());
+                    }
                     let _ = handle_evt.emit("tunnel-event", evt);
                 }
             });
 
             let is_ru = runtime.is_ru();
             // System tray menu & left-click restore.
-            let (show_lbl, toggle_lbl, quit_lbl) = if is_ru {
-                ("Показать окно", "Запустить / Остановить сервер", "Выход")
+            let (show_lbl, toggle_lbl, copy_lbl, ro_lbl, quit_lbl) = if is_ru {
+                (
+                    "Показать окно",
+                    "Запустить / Остановить сервер",
+                    "Копировать /mcp",
+                    "Переключить «Только чтение»",
+                    "Выход",
+                )
             } else {
-                ("Show Window", "Start / Stop Server", "Quit")
+                (
+                    "Show Window",
+                    "Start / Stop Server",
+                    "Copy /mcp URL",
+                    "Toggle Read-Only Mode",
+                    "Quit",
+                )
             };
             let show_i = MenuItem::with_id(app, "show", show_lbl, true, None::<&str>)?;
             let toggle_i = MenuItem::with_id(app, "toggle", toggle_lbl, true, None::<&str>)?;
+            let copy_i = MenuItem::with_id(app, "copy_mcp", copy_lbl, true, None::<&str>)?;
+            let ro_i = MenuItem::with_id(app, "toggle_ro", ro_lbl, true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", quit_lbl, true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &toggle_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &toggle_i, &copy_i, &ro_i, &quit_i])?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
                 .menu(&menu)
-                .tooltip("Universal OS MCP v3")
+                .tooltip(format!("Universal OS MCP v{APP_VERSION}"))
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => restore_main_window(app),
@@ -493,7 +653,7 @@ pub fn run_gui() -> Result<()> {
                         tauri::async_runtime::spawn(async move {
                             if runtime.is_http_running() {
                                 runtime.stop_stack().await;
-                            } else if let Err(err) = runtime.start_stack(true, None).await {
+                            } else if let Err(err) = runtime.start_from_config().await {
                                 let msg = if runtime.is_ru() {
                                     format!("Ошибка запуска: {err:#}")
                                 } else {
@@ -501,8 +661,46 @@ pub fn run_gui() -> Result<()> {
                                 };
                                 emit_app_log(&app_handle, &runtime, "tray", msg);
                             }
-                            let _ = app_handle.emit("status-updated", runtime.status_snapshot());
+                            let snap = runtime.status_snapshot();
+                            update_tray_tooltip(&app_handle, &snap);
+                            let _ = app_handle.emit("status-updated", &snap);
                         });
+                    }
+                    "copy_mcp" => {
+                        let state = app.state::<GuiState>();
+                        let snap = state.runtime.status_snapshot();
+                        let url = snap.snippets.mcp_url;
+                        if !url.is_empty() {
+                            if let Err(err) = copy_to_system_clipboard(&url) {
+                                emit_app_log(
+                                    app,
+                                    &state.runtime,
+                                    "tray",
+                                    format!("Clipboard copy failed: {err}"),
+                                );
+                            } else {
+                                let msg = if state.runtime.is_ru() {
+                                    format!("Ссылка /mcp скопирована из трея: {url}")
+                                } else {
+                                    format!("Copied /mcp URL from tray: {url}")
+                                };
+                                emit_app_log(app, &state.runtime, "tray", msg);
+                            }
+                        }
+                    }
+                    "toggle_ro" => {
+                        let state = app.state::<GuiState>();
+                        let next = !state.runtime.config_snapshot().read_only_mode;
+                        if let Err(err) = state.runtime.set_read_only(next) {
+                            emit_app_log(
+                                app,
+                                &state.runtime,
+                                "tray",
+                                format!("Read-Only toggle failed: {err}"),
+                            );
+                        } else {
+                            let _ = emit_status(app, &state);
+                        }
                     }
                     "quit" => trigger_clean_quit(app.clone()),
                     _ => {}
@@ -522,13 +720,19 @@ pub fn run_gui() -> Result<()> {
                 tray_builder = tray_builder.icon(icon);
             }
             tray_builder.build(app)?;
+            update_tray_tooltip(app.handle(), &runtime.status_snapshot());
 
-            // Optional auto-start of MCP server (and tunnel when mode is quick/custom).
+            // Show the window only on normal launches; `--minimized` starts silently in tray.
+            if !start_minimized {
+                restore_main_window(app.handle());
+            }
+
+            // Optional auto-start of MCP server strictly honoring persisted mode (`quick`/`custom`/`local`).
             if runtime.config_snapshot().auto_start_server {
                 let app_start = app.handle().clone();
                 let rt_start = Arc::clone(&runtime);
                 tauri::async_runtime::spawn(async move {
-                    if let Err(err) = rt_start.start_stack(true, None).await {
+                    if let Err(err) = rt_start.start_from_config().await {
                         let msg = if rt_start.is_ru() {
                             format!("Автозапуск сервера не удался: {err:#}")
                         } else {
@@ -536,7 +740,9 @@ pub fn run_gui() -> Result<()> {
                         };
                         emit_app_log(&app_start, &rt_start, "app", msg);
                     }
-                    let _ = app_start.emit("status-updated", rt_start.status_snapshot());
+                    let snap = rt_start.status_snapshot();
+                    update_tray_tooltip(&app_start, &snap);
+                    let _ = app_start.emit("status-updated", &snap);
                 });
             }
 
@@ -562,11 +768,15 @@ pub fn run_gui() -> Result<()> {
             start_server,
             stop_server,
             save_settings,
+            set_mode,
+            set_read_only,
+            set_theme,
             set_auth_enabled,
             set_autostart_cmd,
             regenerate_auth_token,
             get_logs,
             get_audit_log,
+            export_audit_log,
             install_cloudflared_cmd,
             setup_custom_domain_cmd,
             open_data_dir,
@@ -574,6 +784,7 @@ pub fn run_gui() -> Result<()> {
             check_local_health,
             check_external_health,
             check_for_updates,
+            install_update,
             quit_app,
         ])
         .run(tauri::generate_context!())

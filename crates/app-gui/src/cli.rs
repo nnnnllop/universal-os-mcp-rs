@@ -15,7 +15,9 @@ use crate::runtime::AppRuntime;
 /// Parsed process run mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunMode {
-    Gui,
+    Gui {
+        minimized: bool,
+    },
     Stdio,
     Headless {
         mode_override: Option<String>,
@@ -31,6 +33,7 @@ pub enum RunMode {
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<RunMode> {
     let mut is_stdio = false;
     let mut is_headless = false;
+    let mut minimized = false;
     let mut no_tunnel = false;
     let mut no_auth = false;
     let mut mode_override: Option<String> = None;
@@ -43,6 +46,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<RunMode> {
             "-V" | "--version" => return Ok(RunMode::Version),
             "--stdio" => is_stdio = true,
             "--headless" => is_headless = true,
+            "--minimized" | "--tray" => minimized = true,
             "--quick" => mode_override = Some("quick".to_string()),
             "--custom" => mode_override = Some("custom".to_string()),
             "--no-tunnel" => no_tunnel = true,
@@ -78,6 +82,9 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<RunMode> {
     if is_stdio && is_headless {
         bail!("Cannot combine --stdio and --headless.");
     }
+    if minimized && (is_stdio || is_headless) {
+        bail!("Cannot combine --minimized/--tray with --stdio or --headless.");
+    }
     if is_stdio {
         return Ok(RunMode::Stdio);
     }
@@ -89,7 +96,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<RunMode> {
             no_auth,
         });
     }
-    Ok(RunMode::Gui)
+    Ok(RunMode::Gui { minimized })
 }
 
 /// Attach to parent process console when launched from PowerShell/cmd under `windows_subsystem = "windows"`.
@@ -113,6 +120,7 @@ pub fn print_help() {
          \n\
          Usage:\n\
            universal-os-mcp.exe                 Launch Tauri v2 GUI + system tray (single-instance)\n\
+           universal-os-mcp.exe --minimized     Launch silently into system tray (alias: --tray)\n\
            universal-os-mcp.exe --stdio         Run MCP over stdio (parallel instances allowed)\n\
            universal-os-mcp.exe --headless [opts]\n\
          \n\
@@ -233,7 +241,18 @@ mod tests {
 
     #[test]
     fn parses_all_modes() {
-        assert_eq!(parse_args(s(&[])).unwrap(), RunMode::Gui);
+        assert_eq!(
+            parse_args(s(&[])).unwrap(),
+            RunMode::Gui { minimized: false }
+        );
+        assert_eq!(
+            parse_args(s(&["--minimized"])).unwrap(),
+            RunMode::Gui { minimized: true }
+        );
+        assert_eq!(
+            parse_args(s(&["--tray"])).unwrap(),
+            RunMode::Gui { minimized: true }
+        );
         assert_eq!(parse_args(s(&["--stdio"])).unwrap(), RunMode::Stdio);
         assert_eq!(parse_args(s(&["--help"])).unwrap(), RunMode::Help);
         assert_eq!(parse_args(s(&["--version"])).unwrap(), RunMode::Version);
@@ -262,6 +281,8 @@ mod tests {
             }
         );
         assert!(parse_args(s(&["--stdio", "--headless"])).is_err());
+        assert!(parse_args(s(&["--minimized", "--stdio"])).is_err());
+        assert!(parse_args(s(&["--tray", "--headless"])).is_err());
         assert!(parse_args(s(&["--port", "0"])).is_err());
         assert!(parse_args(s(&["--unknown"])).is_err());
     }
