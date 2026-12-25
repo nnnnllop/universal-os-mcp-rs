@@ -39,38 +39,115 @@
   let rawAuditRows = [];
   let showRawLogs = false;
   let logSearchQuery = "";
+  let logsPaused = false;
+  let pausedMissed = 0;
   let auditSearchQuery = "";
   let auditGroupFilter = "";
   let auditErrorsOnly = false;
+  let auditSort = { key: "ts", dir: "desc" };
+  let expandedAuditKeys = new Set();
+  let wizardRunning = false;
+  let wizardActiveStep = 0;
+  let wizardStepError = 0;
   let latestUpdateInfo = null;
   let latestReleaseUrl = "";
   let currentTheme = "dark";
   let settingsDirty = false;
   let authOptsHydrated = false;
-  let toastTimer = null;
+  let activeTab = "dashboard";
+  let busy = false;
+  let lastSnapSig = "";
+  let keysSig = "";
+  let formSig = "";
+  let uptimeBaseMs = 0;
+  let uptimeTimer = null;
+  let pollTimer = null;
+  let refreshTimer = null;
+  const MAX_LOG_ROWS = 500;
+  const RESTART_KEYS = ["port", "mode", "cf_protocol", "cf_region", "hostname", "tunnel_name"];
 
   const byId = (id) => document.getElementById(id);
 
-  function showToast(msg, isError) {
-    const el = byId("toast");
-    el.textContent = msg;
-    el.style.borderLeftColor = isError ? "var(--rose)" : "var(--accent)";
-    el.classList.remove("hidden");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+  // Stacked toasts: errors stay longer, can be copied, hover pauses auto-hide.
+  function showToast(msg, isError, action) {
+    const stack = byId("toast-stack");
+    if (!stack) return;
+    const text = String(msg);
+    const el = document.createElement("div");
+    el.className = "toast " + (isError ? "toast-error" : "toast-ok");
+    el.setAttribute("role", isError ? "alert" : "status");
+    const span = document.createElement("span");
+    span.className = "toast-text";
+    span.textContent = text;
+    el.appendChild(span);
+    const remove = () => { clearTimeout(el._timer); el.remove(); };
+    const addBtn = (label, cls, fn) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "toast-btn " + cls;
+      b.textContent = label;
+      b.addEventListener("click", fn);
+      el.appendChild(b);
+      return b;
+    };
+    if (action && action.label && typeof action.fn === "function") {
+      addBtn(action.label, "toast-action", () => { remove(); action.fn(); });
+    }
+    if (isError) addBtn(window.t("btn_copy"), "", () => copyText(text));
+    addBtn("×", "toast-close", remove).setAttribute("aria-label", window.t("btn_close"));
+    stack.appendChild(el);
+    while (stack.childElementCount > 4) stack.firstElementChild.remove();
+    const ttl = isError || action ? 9000 : 2800;
+    el._timer = setTimeout(remove, ttl);
+    el.addEventListener("mouseenter", () => clearTimeout(el._timer));
+    el.addEventListener("mouseleave", () => { el._timer = setTimeout(remove, 2500); });
   }
 
   function flashCopiedButton(btn) {
     if (!btn) return;
-    const orig = btn.dataset.origLabel || btn.textContent;
-    btn.dataset.origLabel = orig;
+    if (!btn._copyTimer) {
+      btn.dataset.origLabel = btn.textContent;
+      btn.style.minWidth = btn.offsetWidth + "px"; // no width jump
+    }
     btn.classList.add("btn-copied");
     btn.textContent = "✓";
     clearTimeout(btn._copyTimer);
     btn._copyTimer = setTimeout(() => {
       btn.classList.remove("btn-copied");
-      btn.textContent = orig;
+      btn.textContent = btn.dataset.origLabel || "";
+      btn.style.minWidth = "";
+      btn._copyTimer = null;
     }, 1300);
+  }
+
+  function setPressed(el, on) {
+    if (!el) return;
+    el.classList.toggle("active", Boolean(on));
+    el.setAttribute("aria-pressed", String(Boolean(on)));
+  }
+
+  // Native <dialog> instead of window.confirm(): themed, keyboard friendly, Esc = cancel.
+  function confirmDialog(message, opts) {
+    opts = opts || {};
+    const dlg = byId("confirm-dialog");
+    if (!dlg || typeof dlg.showModal !== "function") return Promise.resolve(window.confirm(message));
+    byId("confirm-title").textContent = opts.title || window.t("dlg_confirm_title");
+    byId("confirm-text").textContent = message;
+    const ok = byId("confirm-ok");
+    const cancel = byId("confirm-cancel");
+    ok.textContent = opts.okLabel || window.t("dlg_ok");
+    ok.className = "btn " + (opts.danger ? "btn-danger" : "btn-primary");
+    cancel.textContent = window.t("dlg_cancel");
+    return new Promise((resolve) => {
+      const onClose = () => {
+        dlg.removeEventListener("close", onClose);
+        resolve(dlg.returnValue === "ok");
+      };
+      dlg.addEventListener("close", onClose);
+      dlg.returnValue = "";
+      dlg.showModal();
+      (opts.danger ? cancel : ok).focus();
+    });
   }
 
   async function copyText(text, customToast, sourceBtn) {
@@ -109,22 +186,42 @@
   }
 
   function switchTab(tab) {
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    if (!byId("tab-" + tab)) return;
+    activeTab = tab;
+    document.querySelectorAll(".nav-btn").forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("active", on);
+      if (on) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + tab));
+    const main = document.querySelector(".main-content");
+    if (main) main.scrollTop = 0;
     if (tab === "logs") {
       refreshLogs();
       refreshAudit();
-    } else if (tab === "setup" || tab === "auth") {
+    } else if (tab === "setup") {
+      scheduleLogRender(logViews.setup);
       refreshStatus();
+    } else if (tab === "auth") {
+      refreshStatus();
+    } else if (tab === "dashboard") {
+      tickUptime();
     }
   }
 
   function setSettingsDirty(dirty) {
     settingsDirty = Boolean(dirty);
     const saveBtn = byId("btn-save-settings");
-    if (!saveBtn) return;
-    saveBtn.classList.toggle("btn-dirty", settingsDirty);
-    saveBtn.textContent = window.t(settingsDirty ? "btn_save_dirty" : "btn_save");
+    if (saveBtn) {
+      saveBtn.classList.toggle("btn-dirty", settingsDirty);
+      saveBtn.textContent = window.t(settingsDirty ? "btn_save_dirty" : "btn_save");
+    }
+    const bar = byId("save-bar");
+    if (bar) {
+      bar.classList.toggle("hidden", !settingsDirty);
+      byId("save-bar-text").textContent = window.t(state && state.http_running ? "savebar_restart" : "savebar_text");
+    }
   }
 
   function maskSecret(tok) {
@@ -163,6 +260,13 @@
   function refreshSnippetPreview() {
     if (!state) return;
     byId("snippet-preview").textContent = buildSnippetText(state, activeSnippet, !tokenVisible);
+    const meta = byId("snippet-frame-meta");
+    if (meta) {
+      const chip = document.querySelector(`.snippet-tabs .chip[data-snippet="${activeSnippet}"]`);
+      const style = (state.config && state.config.auth_style) || "bearer";
+      const authLbl = state.auth_enabled ? (AUTH_STYLE_LABELS[style] || "Bearer") : window.t("auth_open");
+      meta.textContent = `${chip ? chip.textContent : activeSnippet} · ${authLbl}`;
+    }
   }
 
   function formatBytes(bytes) {
@@ -177,9 +281,12 @@
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const rem = s % 60;
-    if (h > 0) return `${h}h ${m}m`;
-    if (m > 0) return `${m}m ${rem}s`;
-    return `${rem}s`;
+    const uh = window.t("unit_h");
+    const um = window.t("unit_m");
+    const us = window.t("unit_s");
+    if (h > 0) return `${h}${uh} ${m}${um}`;
+    if (m > 0) return `${m}${um} ${rem}${us}`;
+    return `${rem}${us}`;
   }
 
   function humanizeSource(source) {
@@ -320,56 +427,165 @@
     return { visible: true, sourceLabel, level, text: raw };
   }
 
-  function renderLogList(entries, boxId, emptyKey, respectCleanFilter) {
-    const query = respectCleanFilter ? logSearchQuery.trim().toLowerCase() : "";
-    const box = byId(boxId);
-    const plainLines = [];
-    const frag = document.createDocumentFragment();
+  // ── Log views: incremental append, rAF-batched, rendered only while visible ──
+  const logViews = {
+    live: { tab: "logs", boxId: "live-log-box", emptyKey: "empty_logs", clean: true, source: () => rawLogEntries, full: true, pending: [], queued: false, lines: [] },
+    setup: { tab: "setup", boxId: "setup-log", emptyKey: null, clean: false, source: () => rawSetupEntries, full: true, pending: [], queued: false, lines: [] }
+  };
 
-    for (const entry of entries) {
-      const h = humanizeLogEntry(entry);
-      if (respectCleanFilter && !showRawLogs && !h.visible) continue;
-      if (!h.text) continue;
-      const formatted = `[${entry.ts}] [${h.sourceLabel}] ${h.text}`;
-      if (query && !formatted.toLowerCase().includes(query) && !String(entry.line || "").toLowerCase().includes(query)) {
-        continue;
-      }
-      plainLines.push(formatted);
-
-      const row = document.createElement("div");
-      const srcKey = (entry.source || "app").toLowerCase();
-      row.className = "log-line" + (h.level === "error" ? " is-error" : h.level === "ok" ? " is-ok" : "");
-
-      const tsSpan = document.createElement("span");
-      tsSpan.className = "log-ts";
-      tsSpan.textContent = entry.ts || "";
-
-      const srcSpan = document.createElement("span");
-      let badgeCls = `src-${srcKey}`;
-      if (h.level === "error") badgeCls = "src-error";
-      else if (h.level === "ok" && srcKey === "cloudflared") badgeCls = "src-ok";
-      srcSpan.className = `log-src ${badgeCls}`;
-      srcSpan.textContent = h.sourceLabel;
-
-      const msgSpan = document.createElement("span");
-      msgSpan.className = "log-msg";
-      msgSpan.textContent = h.text;
-
-      row.append(tsSpan, srcSpan, msgSpan);
-      frag.appendChild(row);
+  function humanizedCached(entry) {
+    if (entry._hLang !== window.CURRENT_LANG) {
+      entry._h = humanizeLogEntry(entry);
+      entry._hLang = window.CURRENT_LANG;
     }
+    return entry._h;
+  }
 
-    box.dataset.plainText = plainLines.join("\n");
-    box.textContent = "";
-    if (plainLines.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "log-empty";
-      empty.textContent = query && entries.length > 0 ? window.t("empty_filtered") : (emptyKey ? window.t(emptyKey) : "");
-      box.appendChild(empty);
+  function buildLogRow(view, entry) {
+    const h = humanizedCached(entry);
+    if (view.clean && !showRawLogs && !h.visible) return null;
+    if (!h.text) return null;
+    const formatted = `[${entry.ts}] [${h.sourceLabel}] ${h.text}`;
+    const query = view.clean ? logSearchQuery.trim().toLowerCase() : "";
+    if (query && !formatted.toLowerCase().includes(query) && !String(entry.line || "").toLowerCase().includes(query)) return null;
+
+    const row = document.createElement("div");
+    const srcKey = (entry.source || "app").toLowerCase();
+    row.className = "log-line" + (h.level === "error" ? " is-error" : h.level === "ok" ? " is-ok" : "");
+
+    const tsSpan = document.createElement("span");
+    tsSpan.className = "log-ts";
+    tsSpan.textContent = entry.ts || "";
+
+    const srcSpan = document.createElement("span");
+    let badgeCls = `src-${srcKey}`;
+    if (h.level === "error") badgeCls = "src-error";
+    else if (h.level === "ok" && srcKey === "cloudflared") badgeCls = "src-ok";
+    srcSpan.className = `log-src ${badgeCls}`;
+    srcSpan.textContent = h.sourceLabel;
+
+    const msgSpan = document.createElement("span");
+    msgSpan.className = "log-msg";
+    msgSpan.textContent = h.text;
+
+    row.append(tsSpan, srcSpan, msgSpan);
+    return { row, formatted };
+  }
+
+  function updatePauseLogsButton() {
+    const btn = byId("btn-pause-logs");
+    if (!btn) return;
+    btn.classList.toggle("is-paused", logsPaused);
+    btn.setAttribute("aria-pressed", String(logsPaused));
+    if (!logsPaused) {
+      btn.textContent = window.t("btn_pause");
+    } else if (pausedMissed > 0) {
+      btn.textContent = window.t("btn_resume_missed", { n: pausedMissed });
     } else {
-      box.appendChild(frag);
-      box.scrollTop = box.scrollHeight;
+      btn.textContent = window.t("btn_resume");
     }
+  }
+
+  function showLogEmpty(view, box) {
+    const empty = document.createElement("div");
+    empty.className = "log-empty";
+    const filtered = view.clean && logSearchQuery.trim() && view.source().length > 0;
+    const msg = document.createElement("span");
+    msg.textContent = filtered ? window.t("empty_filtered") : (view.emptyKey ? window.t(view.emptyKey) : "");
+    empty.appendChild(msg);
+
+    if (view.clean) {
+      if (filtered) {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "btn btn-ghost btn-xs";
+        clearBtn.textContent = window.t("btn_clear_filter");
+        clearBtn.addEventListener("click", () => {
+          logSearchQuery = "";
+          const inp = byId("log-search");
+          if (inp) inp.value = "";
+          invalidateLog(logViews.live);
+        });
+        empty.appendChild(clearBtn);
+      } else if (!state || !state.http_running) {
+        const startBtn = document.createElement("button");
+        startBtn.type = "button";
+        startBtn.className = "btn btn-primary btn-xs";
+        startBtn.textContent = window.t("btn_start");
+        startBtn.addEventListener("click", toggleServerAction);
+        empty.appendChild(startBtn);
+      }
+    }
+    box.appendChild(empty);
+  }
+
+  function renderLogView(view) {
+    view.queued = false;
+    const box = byId(view.boxId);
+    if (!box) return;
+    if (view.full) {
+      view.full = false;
+      view.pending = [];
+      view.lines = [];
+      const frag = document.createDocumentFragment();
+      for (const entry of view.source()) {
+        const r = buildLogRow(view, entry);
+        if (r) { view.lines.push(r.formatted); frag.appendChild(r.row); }
+      }
+      box.textContent = "";
+      if (view.lines.length === 0) showLogEmpty(view, box);
+      else { box.appendChild(frag); box.scrollTop = box.scrollHeight; }
+      return;
+    }
+    if (view.pending.length === 0) return;
+    // Auto-scroll only if the user is already at the bottom (reading history is not interrupted).
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+    const frag = document.createDocumentFragment();
+    let added = 0;
+    for (const entry of view.pending) {
+      const r = buildLogRow(view, entry);
+      if (r) { view.lines.push(r.formatted); frag.appendChild(r.row); added++; }
+    }
+    view.pending = [];
+    if (!added) return;
+    const empty = box.querySelector(".log-empty");
+    if (empty) empty.remove();
+    box.appendChild(frag);
+    while (box.childElementCount > MAX_LOG_ROWS) box.firstElementChild.remove();
+    if (view.lines.length > MAX_LOG_ROWS) view.lines.splice(0, view.lines.length - MAX_LOG_ROWS);
+    if (nearBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  function isLogViewVisible(view) {
+    return activeTab === view.tab && !document.hidden;
+  }
+
+  function scheduleLogRender(view) {
+    if (view.queued || !isLogViewVisible(view)) return;
+    view.queued = true;
+    requestAnimationFrame(() => renderLogView(view));
+  }
+
+  function invalidateLog(view) {
+    view.full = true;
+    view.pending = [];
+    scheduleLogRender(view);
+  }
+
+  function queueLogEntry(view, entry) {
+    if (view === logViews.live && logsPaused) {
+      pausedMissed++;
+      view.full = true;
+      updatePauseLogsButton();
+      return;
+    }
+    if (!isLogViewVisible(view)) {
+      view.full = true; // rebuild once when the tab is opened
+      view.pending = [];
+      return;
+    }
+    if (!view.full) view.pending.push(entry);
+    scheduleLogRender(view);
   }
 
   function tunnelStatusDisplay(ts) {
@@ -409,6 +625,16 @@
       authOptsHydrated = true;
     }
 
+    // Rebuild matrix + vault only when something actually changed (keeps focus/hover stable).
+    const allKeys = Array.isArray(cfg.api_keys) ? cfg.api_keys : [];
+    byId("nav-keys-count").textContent = String(allKeys.filter((k) => k.enabled).length);
+    const sig = JSON.stringify([
+      window.CURRENT_LANG, customHdr, allowQ, snap.public_url || snap.local_url || "",
+      allKeys.map((k) => [k.id, k.name, k.enabled, k.read_only, k.key, k.created_at])
+    ]);
+    if (sig === keysSig) return;
+    keysSig = sig;
+
     // Accepted methods matrix
     const matrix = byId("accepted-matrix");
     matrix.textContent = "";
@@ -438,7 +664,21 @@
     if (keys.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty-vault";
-      empty.textContent = window.t("empty_keys");
+      const iconWrap = document.createElement("span");
+      iconWrap.className = "empty-vault-icon";
+      iconWrap.setAttribute("aria-hidden", "true");
+      iconWrap.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="M18 5l2 2"/><path d="M15 8l2 2"/></svg>';
+      const txt = document.createElement("span");
+      txt.textContent = window.t("empty_keys");
+      const cta = document.createElement("button");
+      cta.type = "button";
+      cta.className = "btn btn-primary btn-xs";
+      cta.textContent = window.t("btn_create_first_key");
+      cta.addEventListener("click", () => {
+        const inp = byId("new-key-name");
+        if (inp) { inp.focus(); inp.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      });
+      empty.append(iconWrap, txt, cta);
       list.appendChild(empty);
       return;
     }
@@ -475,6 +715,7 @@
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = Boolean(k.enabled);
+      cb.setAttribute("aria-label", k.name);
       cb.addEventListener("change", async () => {
         try {
           const nextSnap = await invoke("toggle_api_key", { id: k.id, enabled: cb.checked });
@@ -505,7 +746,8 @@
       delBtn.type = "button";
       delBtn.textContent = window.t("btn_revoke");
       delBtn.addEventListener("click", async () => {
-        if (!confirm(window.t("confirm_revoke_key", { n: k.name }))) return;
+        const ok = await confirmDialog(window.t("confirm_revoke_key", { n: k.name }), { danger: true, okLabel: window.t("btn_revoke") });
+        if (!ok) return;
         try {
           const nextSnap = await invoke("delete_api_key", { id: k.id });
           renderStatus(nextSnap);
@@ -531,7 +773,7 @@
     if (!snap.http_running) {
       if (ts.state === "error") {
         heroTitle.textContent = window.t("hero_error");
-        heroSub.textContent = window.t("banner_error");
+        heroSub.textContent = ts.message ? String(ts.message) : window.t("banner_error");
         stateAttr = "error";
         dotCls = "dot-error";
       } else {
@@ -552,7 +794,7 @@
       dotCls = "dot-starting";
     } else if (ts.state === "error") {
       heroTitle.textContent = window.t("hero_error");
-      heroSub.textContent = window.t("banner_error");
+      heroSub.textContent = ts.message ? String(ts.message) : window.t("banner_error");
       stateAttr = "error";
       dotCls = "dot-error";
     } else if (ts.state === "running") {
@@ -571,7 +813,12 @@
     byId("hero-dot").className = "status-dot " + dotCls;
     byId("dock-dot").className = "status-dot " + dotCls;
     byId("sidebar-status-dot").className = "status-dot " + dotCls;
-    byId("hero-eyebrow").textContent = `MCP ENGINE · 127.0.0.1:${snap.http_port}`;
+    byId("hero-eyebrow").textContent = window.t("hero_eyebrow_fmt", { p: snap.http_port });
+    byId("btn-hero-logs").classList.toggle("hidden", stateAttr !== "error");
+    byId("btn-hero-copy-mcp").classList.toggle("hidden", !snap.http_running);
+    const tunnelExposed = ts.state === "running" || ts.state === "starting" || ts.state === "reconnecting" || Boolean(snap.public_url);
+    const exposed = Boolean(snap.http_running) && !snap.auth_enabled && tunnelExposed;
+    byId("exposure-banner").classList.toggle("hidden", !exposed);
 
     byId("dock-title").textContent = snap.http_running
       ? (ts.state === "running" ? window.t("status_running") : window.t("mode_local"))
@@ -604,10 +851,10 @@
     const hintKey = selectedMode === "custom" ? "hint_mode_custom" : selectedMode === "local" ? "hint_mode_local" : "hint_mode_quick";
     byId("mode-hint").textContent = window.t(hintKey);
 
-    byId("btn-auth-on").classList.toggle("active", Boolean(snap.auth_enabled));
-    byId("btn-auth-off").classList.toggle("active", !snap.auth_enabled);
+    setPressed(byId("btn-auth-on"), Boolean(snap.auth_enabled));
+    setPressed(byId("btn-auth-off"), !snap.auth_enabled);
     const authHint = byId("auth-mode-hint");
-    const isPublic = selectedMode !== "local" || ts.state === "running";
+    const isPublic = snap.http_running ? tunnelExposed : selectedMode !== "local";
     if (snap.auth_enabled) {
       authHint.textContent = window.t("hint_auth_protected");
       authHint.className = "island-hint hint-safe";
@@ -619,8 +866,8 @@
       authHint.className = "island-hint hint-safe";
     }
 
-    byId("btn-ro-on").classList.toggle("active", ro);
-    byId("btn-ro-off").classList.toggle("active", !ro);
+    setPressed(byId("btn-ro-on"), ro);
+    setPressed(byId("btn-ro-off"), !ro);
     byId("sidebar-ro-badge").classList.toggle("hidden", !ro);
     const safetyHint = byId("safety-mode-hint");
     safetyHint.textContent = window.t(ro ? "hint_safety_ro" : "hint_safety_full");
@@ -633,6 +880,15 @@
   function renderStatus(snap) {
     state = snap;
     if (!snap) return;
+    uptimeBaseMs = snap.http_running ? Date.now() - (Number(snap.uptime_secs) || 0) * 1000 : 0;
+    // Skip the whole DOM pass when nothing but uptime changed (uptime is ticked locally).
+    const { uptime_secs: _uptime, ...stable } = snap;
+    const sig = window.CURRENT_LANG + "|" + selectedMode + "|" + JSON.stringify(stable);
+    if (sig === lastSnapSig) {
+      tickUptime();
+      return;
+    }
+    lastSnapSig = sig;
 
     if (snap.config && snap.config.theme) applyTheme(snap.config.theme);
 
@@ -703,6 +959,39 @@
     }
 
     updateHeroAndControls(snap);
+    updateWizardStepper(snap);
+  }
+
+  function updateWizardStepper(snap) {
+    const steps = [1, 2, 3, 4].map((n) => byId("wiz-step-" + n));
+    if (!steps[0]) return;
+    steps.forEach((el) => {
+      el.classList.remove("is-done", "is-active", "is-error");
+    });
+    if (wizardRunning) {
+      for (let i = 1; i <= 4; i++) {
+        const el = steps[i - 1];
+        if (wizardStepError === i) el.classList.add("is-error");
+        else if (i < wizardActiveStep) el.classList.add("is-done");
+        else if (i === wizardActiveStep) el.classList.add("is-active");
+      }
+      return;
+    }
+    if (wizardStepError > 0) {
+      for (let i = 1; i <= 4; i++) {
+        if (i < wizardStepError) steps[i - 1].classList.add("is-done");
+        else if (i === wizardStepError) steps[i - 1].classList.add("is-error");
+      }
+      return;
+    }
+    const certOk = Boolean(snap && snap.cf_cert_exists);
+    const cfgOk = Boolean(snap && snap.cf_config_exists);
+    if (certOk) steps[0].classList.add("is-done");
+    if (cfgOk) {
+      steps[1].classList.add("is-done");
+      steps[2].classList.add("is-done");
+      steps[3].classList.add("is-done");
+    }
   }
 
   function setBadge(id, ok, yesText, noText) {
@@ -713,12 +1002,17 @@
 
   function updateModeButtons() {
     document.querySelectorAll("[data-mode]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.mode === selectedMode);
+      setPressed(btn, btn.dataset.mode === selectedMode);
     });
     if (state) updateHeroAndControls(state);
   }
 
   function populateSettingsForm(cfg, counts) {
+    // Only touch the form when the saved config really changed: polling no longer
+    // overwrites a value the user is typing or rebuilds the tool-group tiles.
+    const fSig = window.CURRENT_LANG + JSON.stringify(cfg) + JSON.stringify(counts) + String(state && state.autostart_enabled);
+    if (fSig === formSig) return;
+    formSig = fSig;
     byId("cfg-port").value = cfg.port;
     byId("cfg-mode").value = cfg.mode || "quick";
     byId("cfg-protocol").value = cfg.cf_protocol;
@@ -757,8 +1051,10 @@
       const name = document.createElement("span");
       name.className = "group-tile-name";
       name.textContent = window.t("group_" + group);
+      name.dataset.i18n = "group_" + group;
       const count = document.createElement("span");
       count.className = "group-tile-count";
+      count.dataset.groupCount = group;
       count.textContent = window.t("tools_count_fmt", { n: counts[group] ?? 0 });
       info.append(name, count);
 
@@ -780,11 +1076,80 @@
     });
   }
 
+  function clearFieldError(el) {
+    if (!el) return;
+    el.classList.remove("is-invalid");
+    el.removeAttribute("aria-invalid");
+    const field = el.closest(".field");
+    if (!field) return;
+    const err = field.querySelector(".field-error");
+    if (err) err.remove();
+  }
+
+  function setFieldError(el, msg) {
+    if (!el) return;
+    el.classList.add("is-invalid");
+    el.setAttribute("aria-invalid", "true");
+    const field = el.closest(".field");
+    if (!field) return;
+    let err = field.querySelector(".field-error");
+    if (!err) {
+      err = document.createElement("div");
+      err.className = "field-error";
+      field.appendChild(err);
+    }
+    err.textContent = msg;
+  }
+
+  function validateSettingsForm() {
+    let firstInvalid = null;
+    const mark = (el, msg) => {
+      setFieldError(el, msg);
+      if (!firstInvalid) firstInvalid = el;
+    };
+    const checkInt = (id, min, max) => {
+      const el = byId(id);
+      clearFieldError(el);
+      const raw = String(el.value || "").trim();
+      if (!/^-?\d+$/.test(raw)) {
+        mark(el, window.t("err_int_range", { min, max }));
+        return;
+      }
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < min || n > max) {
+        mark(el, window.t("err_int_range", { min, max }));
+      }
+    };
+
+    checkInt("cfg-port", 1, 65535);
+    checkInt("cfg-vision-mb", 4, 1024);
+    checkInt("cfg-vision-ttl", 30, 3600);
+    checkInt("cfg-ax-nodes", 50, 2000);
+    checkInt("cfg-jpeg-q", 30, 100);
+    checkInt("cfg-idle-secs", 0, 7200);
+
+    const hostEl = byId("cfg-hostname");
+    clearFieldError(hostEl);
+    if (byId("cfg-mode").value === "custom") {
+      const h = hostEl.value.trim();
+      if (!h || !h.includes(".") || /\s/.test(h) || h.includes("://")) {
+        mark(hostEl, window.t("err_hostname"));
+      }
+    }
+
+    if (firstInvalid) {
+      firstInvalid.focus();
+      showToast(window.t("err_fix_fields"), true);
+      return false;
+    }
+    return true;
+  }
+
   function readSettingsForm() {
     const base = state ? JSON.parse(JSON.stringify(state.config)) : {};
     base.language = window.CURRENT_LANG;
     base.theme = currentTheme;
-    base.port = parseInt(byId("cfg-port").value, 10) || 8000;
+    base.port = parseInt(byId("cfg-port").value, 10);
     const modeVal = byId("cfg-mode").value;
     base.mode = modeVal === "custom" || modeVal === "local" ? modeVal : "quick";
     base.cf_protocol = byId("cfg-protocol").value || "http2";
@@ -798,11 +1163,11 @@
     base.start_minimized_on_autostart = byId("cfg-start-minimized").checked;
     base.auto_check_updates = byId("cfg-auto-check-updates").checked;
     base.minimize_to_tray = byId("cfg-minimize-tray").checked;
-    base.vision_max_memory_mb = parseInt(byId("cfg-vision-mb").value, 10) || 64;
-    base.vision_ttl_secs = parseInt(byId("cfg-vision-ttl").value, 10) || 300;
-    base.browser_ax_max_nodes = parseInt(byId("cfg-ax-nodes").value, 10) || 300;
-    base.browser_jpeg_quality = Math.max(30, Math.min(100, parseInt(byId("cfg-jpeg-q").value, 10) || 82));
-    base.browser_idle_timeout_secs = Math.max(0, parseInt(byId("cfg-idle-secs").value, 10) || 300);
+    base.vision_max_memory_mb = parseInt(byId("cfg-vision-mb").value, 10);
+    base.vision_ttl_secs = parseInt(byId("cfg-vision-ttl").value, 10);
+    base.browser_ax_max_nodes = parseInt(byId("cfg-ax-nodes").value, 10);
+    base.browser_jpeg_quality = parseInt(byId("cfg-jpeg-q").value, 10);
+    base.browser_idle_timeout_secs = parseInt(byId("cfg-idle-secs").value, 10);
     base.enabled_groups = base.enabled_groups || {};
     TOOL_GROUPS.forEach((group) => {
       const cb = byId("grp-" + group);
@@ -813,14 +1178,26 @@
 
   function pushLiveEntry(entry) {
     rawLogEntries.push(entry);
-    if (rawLogEntries.length > 500) rawLogEntries.shift();
-    renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
+    if (rawLogEntries.length > MAX_LOG_ROWS) rawLogEntries.shift();
+    queueLogEntry(logViews.live, entry);
+  }
+
+  function trackWizardLog(entry) {
+    const line = String((entry && entry.line) || "").toLowerCase();
+    if (!line) return;
+    if (line.includes("step 1") || line.includes("login")) wizardActiveStep = Math.max(wizardActiveStep, 1);
+    if (line.includes("step 2") || line.includes("create tunnel") || line.includes("tunnel create")) wizardActiveStep = Math.max(wizardActiveStep, 2);
+    if (line.includes("step 3") || line.includes("route dns") || line.includes("cname")) wizardActiveStep = Math.max(wizardActiveStep, 3);
+    if (line.includes("step 4") || line.includes("config.yml") || line.includes("wrote config")) wizardActiveStep = Math.max(wizardActiveStep, 4);
+    if (line.includes("error") || line.includes("failed")) wizardStepError = wizardActiveStep || 1;
+    updateWizardStepper(state);
   }
 
   function pushSetupEntry(entry) {
     rawSetupEntries.push(entry);
-    if (rawSetupEntries.length > 500) rawSetupEntries.shift();
-    renderLogList(rawSetupEntries, "setup-log", null, false);
+    if (rawSetupEntries.length > MAX_LOG_ROWS) rawSetupEntries.shift();
+    if (wizardRunning) trackWizardLog(entry);
+    queueLogEntry(logViews.setup, entry);
   }
 
   async function refreshStatus() {
@@ -831,11 +1208,47 @@
     }
   }
 
+  // Coalesce bursts of tunnel status events into one get_status call.
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refreshStatus, 250);
+  }
+
+  function tickUptime() {
+    if (!state || !state.http_running || !uptimeBaseMs || activeTab !== "dashboard") return;
+    const txt = window.t("uptime_fmt", { u: formatUptime((Date.now() - uptimeBaseMs) / 1000) });
+    const a = byId("stat-uptime");
+    const b = byId("stat-uptime-pill");
+    if (a && a.textContent !== txt) a.textContent = txt;
+    if (b && b.textContent !== txt) b.textContent = txt;
+  }
+
+  function startTimers() {
+    stopTimers();
+    uptimeTimer = setInterval(tickUptime, 1000);
+    // Events push real changes; this slow poll is only a safety net.
+    pollTimer = setInterval(() => { if (state && state.http_running) refreshStatus(); }, 15000);
+  }
+
+  function stopTimers() {
+    clearInterval(uptimeTimer);
+    clearInterval(pollTimer);
+    uptimeTimer = null;
+    pollTimer = null;
+  }
+
+  function groupLabel(g) {
+    if (!g) return "";
+    const key = "group_" + g;
+    const v = window.t(key);
+    return v === key ? g : v;
+  }
+
   async function refreshLogs() {
     try {
       const entries = await invoke("get_logs");
       rawLogEntries = Array.isArray(entries) ? entries : [];
-      renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
+      invalidateLog(logViews.live);
     } catch (_) {}
   }
 
@@ -853,13 +1266,38 @@
     Array.from(groups).sort().forEach((g) => {
       const opt = document.createElement("option");
       opt.value = g;
-      opt.textContent = g;
+      opt.textContent = groupLabel(g);
       sel.appendChild(opt);
     });
     sel.value = prev;
   }
 
+  function formatAuditTs(ts) {
+    const s = String(ts || "");
+    if (s.length >= 19) return s.slice(5, 10) + " " + s.slice(11, 19);
+    return s;
+  }
+
+  function updateAuditSortHeaders() {
+    document.querySelectorAll("#subtab-audit th.th-sortable").forEach((th) => {
+      const prev = th.querySelector(".sort-arrow");
+      if (prev) prev.remove();
+      const k = th.dataset.sort;
+      if (k === auditSort.key) {
+        const arrow = document.createElement("span");
+        arrow.className = "sort-arrow";
+        arrow.setAttribute("aria-hidden", "true");
+        arrow.textContent = auditSort.dir === "asc" ? "▲" : "▼";
+        th.appendChild(arrow);
+        th.setAttribute("aria-sort", auditSort.dir === "asc" ? "ascending" : "descending");
+      } else {
+        th.setAttribute("aria-sort", "none");
+      }
+    });
+  }
+
   function renderAuditTable() {
+    updateAuditSortHeaders();
     const tbody = byId("audit-tbody");
     tbody.textContent = "";
     if (!rawAuditRows || rawAuditRows.length === 0) {
@@ -892,18 +1330,58 @@
       return;
     }
 
+    const mult = auditSort.dir === "asc" ? 1 : -1;
+    filtered.sort((a, b) => {
+      if (auditSort.key === "ms") return ((Number(a.duration_ms) || 0) - (Number(b.duration_ms) || 0)) * mult;
+      if (auditSort.key === "tool") return String(a.tool_name || "").localeCompare(String(b.tool_name || "")) * mult;
+      return String(a.ts || "").localeCompare(String(b.ts || "")) * mult;
+    });
+
     filtered.forEach((r) => {
+      const rowKey = String(r.id ?? `${r.ts}|${r.tool_name}|${r.duration_ms}`);
       const tr = document.createElement("tr");
-      const tdTs = document.createElement("td"); tdTs.className = "mono"; tdTs.textContent = (r.ts || "").slice(11, 19) || r.ts;
-      const tdTool = document.createElement("td"); tdTool.className = "mono"; tdTool.textContent = r.tool_name;
-      const tdGroup = document.createElement("td"); tdGroup.textContent = r.group_name;
-      const tdMs = document.createElement("td"); tdMs.className = "mono"; tdMs.textContent = String(r.duration_ms);
+      tr.className = "audit-row" + (expandedAuditKeys.has(rowKey) ? " is-expanded" : "");
+      tr.tabIndex = 0;
+      const toggleExpand = () => {
+        if (expandedAuditKeys.has(rowKey)) expandedAuditKeys.delete(rowKey);
+        else expandedAuditKeys.add(rowKey);
+        tr.classList.toggle("is-expanded", expandedAuditKeys.has(rowKey));
+      };
+      tr.addEventListener("click", toggleExpand);
+      tr.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggleExpand();
+        }
+      });
+
+      const tdTs = document.createElement("td");
+      tdTs.className = "mono";
+      tdTs.textContent = formatAuditTs(r.ts);
+      tdTs.title = r.ts || "";
+
+      const tdTool = document.createElement("td");
+      tdTool.className = "mono";
+      tdTool.textContent = r.tool_name;
+
+      const tdGroup = document.createElement("td");
+      tdGroup.textContent = groupLabel(r.group_name);
+
+      const msVal = Number(r.duration_ms) || 0;
+      const tdMs = document.createElement("td");
+      tdMs.className = "mono " + (msVal < 150 ? "ms-fast" : msVal < 800 ? "ms-med" : "ms-slow");
+      tdMs.textContent = String(msVal);
+
       const tdStatus = document.createElement("td");
       const pill = document.createElement("span");
       pill.className = "stat-pill " + (r.ok ? "pill-running" : "pill-error");
       pill.textContent = window.t(r.ok ? "audit_ok" : "audit_err");
       tdStatus.appendChild(pill);
-      const tdSummary = document.createElement("td"); tdSummary.className = "summary-cell"; tdSummary.textContent = r.summary;
+
+      const tdSummary = document.createElement("td");
+      tdSummary.className = "summary-cell";
+      tdSummary.textContent = r.summary;
+
       tr.append(tdTs, tdTool, tdGroup, tdMs, tdStatus, tdSummary);
       tbody.appendChild(tr);
     });
@@ -964,37 +1442,93 @@
     }
   }
 
-  async function toggleServerAction() {
-    if (state && state.http_running) {
-      try {
-        byId("btn-start-stop").disabled = true;
-        renderStatus(await invoke("stop_server"));
-        showToast(window.t("toast_stopped"));
-      } catch (err) {
-        showToast(String(err), true);
-      } finally {
-        byId("btn-start-stop").disabled = false;
-      }
-    } else {
-      try {
-        byId("btn-start-stop").disabled = true;
-        renderStatus(await invoke("start_server", { startTunnel: selectedMode !== "local", modeOverride: selectedMode }));
-        showToast(window.t("toast_started"));
-      } catch (err) {
-        showToast(String(err), true);
-        await refreshStatus();
-      } finally {
-        byId("btn-start-stop").disabled = false;
-      }
+  // All three power controls share one busy lock: no double start / stop races.
+  function setBusy(on) {
+    busy = on;
+    ["btn-start-stop", "btn-dock-power", "btn-restart"].forEach((id) => {
+      const b = byId(id);
+      if (!b) return;
+      b.disabled = on;
+      b.classList.toggle("is-busy", on && id !== "btn-restart");
+      b.setAttribute("aria-busy", String(on));
+    });
+  }
+
+  async function doStop(silent) {
+    try {
+      renderStatus(await invoke("stop_server"));
+      if (!silent) showToast(window.t("toast_stopped"));
+      return true;
+    } catch (err) {
+      showToast(String(err), true);
+      return false;
     }
   }
 
-  async function saveSettingsAction() {
+  async function doStart(skipConfirm) {
+    if (!skipConfirm && state && !state.auth_enabled && selectedMode !== "local") {
+      const ok = await confirmDialog(window.t("confirm_public_open"), { danger: true, okLabel: window.t("btn_start_anyway") });
+      if (!ok) return false;
+    }
     try {
-      const snap = await invoke("save_settings", { config: readSettingsForm() });
+      renderStatus(await invoke("start_server", { startTunnel: selectedMode !== "local", modeOverride: selectedMode }));
+      showToast(window.t("toast_started"));
+      return true;
+    } catch (err) {
+      showToast(String(err), true);
+      await refreshStatus();
+      return false;
+    }
+  }
+
+  async function toggleServerAction() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (state && state.http_running) await doStop(false);
+      else await doStart(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restartServerAction() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (state && state.http_running && !(await doStop(true))) return;
+      await doStart(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function activateLogsSubtab(which) {
+    const isAudit = which === "audit";
+    setPressed(byId("subtab-live-btn"), !isAudit);
+    setPressed(byId("subtab-audit-btn"), isAudit);
+    byId("subtab-live").classList.toggle("hidden", isAudit);
+    byId("subtab-audit").classList.toggle("hidden", !isAudit);
+    if (isAudit) refreshAudit();
+    else scheduleLogRender(logViews.live);
+  }
+
+  async function saveSettingsAction() {
+    if (!validateSettingsForm()) return;
+    const prev = (state && state.config) || {};
+    const next = readSettingsForm();
+    const needsRestart = Boolean(state && state.http_running) &&
+      RESTART_KEYS.some((k) => String(prev[k] ?? "") !== String(next[k] ?? ""));
+    try {
+      const snap = await invoke("save_settings", { config: next });
       setSettingsDirty(false);
+      formSig = "";
       renderStatus(snap);
-      showToast(window.t("toast_saved"));
+      if (needsRestart) {
+        showToast(window.t("toast_restart_needed"), false, { label: window.t("btn_restart_now"), fn: restartServerAction });
+      } else {
+        showToast(window.t("toast_saved"));
+      }
     } catch (err) {
       showToast(String(err), true);
     }
@@ -1009,20 +1543,38 @@
     const switchLang = async (lang) => {
       window.applyI18n(lang);
       setSettingsDirty(settingsDirty);
+      byId("btn-toggle-token").textContent = window.t(tokenVisible ? "btn_hide" : "btn_show");
+      updatePauseLogsButton();
+      refreshSnippetPreview();
+      if (state && state.tool_counts_by_group) {
+        TOOL_GROUPS.forEach((group) => {
+          const el = document.querySelector(`[data-group-count="${group}"]`);
+          if (el) el.textContent = window.t("tools_count_fmt", { n: state.tool_counts_by_group[group] ?? 0 });
+        });
+      }
       populateAuditGroupFilter();
       renderAuditTable();
-      renderLogList(rawLogEntries, "live-log-box", "empty_logs", true);
-      renderLogList(rawSetupEntries, "setup-log", null, false);
-      if (state) {
-        const cfg = readSettingsForm();
-        cfg.language = lang;
-        const snap = await invoke("save_settings", { config: cfg });
-        setSettingsDirty(false);
-        renderStatus(snap);
+      invalidateLog(logViews.live);
+      invalidateLog(logViews.setup);
+      lastSnapSig = "";
+      keysSig = "";
+      if (state && state.config) {
+        try {
+          // Persist ONLY the language — unsaved Settings edits are kept, not silently saved.
+          const cfg = JSON.parse(JSON.stringify(state.config));
+          cfg.language = lang;
+          renderStatus(await invoke("save_settings", { config: cfg }));
+        } catch (err) {
+          showToast(String(err), true);
+        }
       }
     };
     byId("lang-en").addEventListener("click", () => switchLang("en"));
     byId("lang-ru").addEventListener("click", () => switchLang("ru"));
+    byId("btn-shortcuts").addEventListener("click", () => {
+      const dlg = byId("shortcuts-dialog");
+      if (dlg && typeof dlg.showModal === "function" && !dlg.open) dlg.showModal();
+    });
 
     byId("btn-theme-toggle").addEventListener("click", async () => {
       const next = currentTheme === "dark" ? "light" : "dark";
@@ -1055,9 +1607,13 @@
     });
 
     const setAuth = async (enabled) => {
+      if (!enabled && selectedMode !== "local") {
+        const ok = await confirmDialog(window.t("confirm_auth_off_public"), { danger: true, okLabel: window.t("btn_disable_auth") });
+        if (!ok) return;
+      }
       try {
         const snap = await invoke("set_auth_enabled", { enabled });
-        setSettingsDirty(false);
+        if (settingsDirty) byId("cfg-auth-enabled").checked = enabled; // keep other unsaved edits
         renderStatus(snap);
         showToast(window.t(enabled ? "toast_auth_on" : "toast_auth_off"));
       } catch (err) {
@@ -1070,7 +1626,7 @@
     const setRo = async (enabled) => {
       try {
         const snap = await invoke("set_read_only", { enabled });
-        setSettingsDirty(false);
+        if (settingsDirty) byId("cfg-read-only").checked = enabled; // keep other unsaved edits
         renderStatus(snap);
         showToast(window.t(enabled ? "toast_ro_on" : "toast_ro_off"));
       } catch (err) {
@@ -1124,11 +1680,25 @@
 
     byId("btn-start-stop").addEventListener("click", toggleServerAction);
     byId("btn-dock-power").addEventListener("click", toggleServerAction);
-    byId("btn-restart").addEventListener("click", async () => {
-      if (state && state.http_running) await toggleServerAction();
-      await toggleServerAction();
-    });
+    byId("btn-restart").addEventListener("click", restartServerAction);
     byId("btn-quit").addEventListener("click", () => invoke("quit_app"));
+    byId("btn-exposure-fix").addEventListener("click", () => setAuth(true));
+    byId("btn-hero-copy-mcp").addEventListener("click", (e) => {
+      if (state && state.snippets && state.snippets.mcp_url) {
+        copyText(state.snippets.mcp_url, window.t("toast_copied_mcp"), e.currentTarget);
+      }
+    });
+    byId("btn-hero-logs").addEventListener("click", () => {
+      switchTab("logs");
+      activateLogsSubtab("live");
+    });
+    byId("btn-save-settings-bar").addEventListener("click", saveSettingsAction);
+    byId("btn-discard-settings").addEventListener("click", () => {
+      setSettingsDirty(false);
+      document.querySelectorAll("#tab-settings .is-invalid").forEach(clearFieldError);
+      formSig = "";
+      if (state) populateSettingsForm(state.config, state.tool_counts_by_group || {});
+    });
 
     byId("btn-copy-url").addEventListener("click", (e) => copyText(byId("public-url-input").value, null, e.currentTarget));
     byId("btn-copy-mcp").addEventListener("click", (e) => { if (state && state.snippets) copyText(state.snippets.mcp_url, window.t("toast_copied_mcp"), e.currentTarget); });
@@ -1169,7 +1739,8 @@
     });
     byId("btn-copy-token").addEventListener("click", (e) => copyText(byId("token-input").value, null, e.currentTarget));
     byId("btn-regen-token").addEventListener("click", async () => {
-      if (!confirm(window.t("confirm_regen"))) return;
+      const ok = await confirmDialog(window.t("confirm_regen"), { danger: true, okLabel: window.t("btn_regen") });
+      if (!ok) return;
       try {
         renderStatus(await invoke("regenerate_auth_token"));
         showToast(window.t("toast_token_regen"));
@@ -1181,7 +1752,10 @@
     document.querySelectorAll(".snippet-tabs .chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         activeSnippet = chip.dataset.snippet;
-        document.querySelectorAll(".snippet-tabs .chip").forEach((c) => c.classList.toggle("active", c === chip));
+        document.querySelectorAll(".snippet-tabs .chip").forEach((c) => {
+          c.classList.toggle("active", c === chip);
+          c.setAttribute("aria-selected", String(c === chip));
+        });
         refreshSnippetPreview();
       });
     });
@@ -1212,13 +1786,27 @@
       if (!hostname) { showToast(window.t("toast_enter_host"), true); return; }
       const btn = byId("btn-run-wizard");
       btn.disabled = true;
+      wizardRunning = true;
+      wizardActiveStep = 1;
+      wizardStepError = 0;
+      updateWizardStepper(state);
       try {
         const snap = await invoke("setup_custom_domain_cmd", { hostname, tunnelName, region });
-        setSettingsDirty(false);
+        wizardRunning = false;
+        wizardActiveStep = 0;
+        wizardStepError = 0;
         selectedMode = "custom";
+        if (settingsDirty) {
+          byId("cfg-hostname").value = hostname;
+          byId("cfg-tunnel-name").value = tunnelName;
+          byId("cfg-mode").value = "custom";
+        }
         renderStatus(snap);
         showToast(window.t("toast_custom_ready"));
       } catch (err) {
+        wizardRunning = false;
+        wizardStepError = wizardActiveStep || 1;
+        updateWizardStepper(state);
         showToast(String(err), true);
       } finally {
         btn.disabled = false;
@@ -1226,30 +1814,41 @@
     });
     byId("btn-clear-setup-log").addEventListener("click", () => {
       rawSetupEntries = [];
-      renderLogList(rawSetupEntries, "setup-log", null, false);
+      wizardStepError = 0;
+      updateWizardStepper(state);
+      invalidateLog(logViews.setup);
     });
 
     // Logs & Audit
-    byId("subtab-live-btn").addEventListener("click", () => {
-      byId("subtab-live-btn").classList.add("active");
-      byId("subtab-audit-btn").classList.remove("active");
-      byId("subtab-live").classList.remove("hidden");
-      byId("subtab-audit").classList.add("hidden");
+    byId("subtab-live-btn").addEventListener("click", () => activateLogsSubtab("live"));
+    byId("subtab-audit-btn").addEventListener("click", () => activateLogsSubtab("audit"));
+    byId("btn-pause-logs").addEventListener("click", () => {
+      logsPaused = !logsPaused;
+      if (!logsPaused) {
+        pausedMissed = 0;
+        invalidateLog(logViews.live);
+      }
+      updatePauseLogsButton();
     });
-    byId("subtab-audit-btn").addEventListener("click", () => {
-      byId("subtab-audit-btn").classList.add("active");
-      byId("subtab-live-btn").classList.remove("active");
-      byId("subtab-audit").classList.remove("hidden");
-      byId("subtab-live").classList.add("hidden");
-      refreshAudit();
+    document.querySelectorAll("#subtab-audit th.th-sortable").forEach((th) => {
+      const toggleSort = () => {
+        const key = th.dataset.sort;
+        if (auditSort.key === key) auditSort.dir = auditSort.dir === "asc" ? "desc" : "asc";
+        else auditSort = { key, dir: key === "tool" ? "asc" : "desc" };
+        renderAuditTable();
+      };
+      th.addEventListener("click", toggleSort);
+      th.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleSort(); }
+      });
     });
-    byId("chk-raw-logs").addEventListener("change", (e) => { showRawLogs = Boolean(e.target.checked); renderLogList(rawLogEntries, "live-log-box", "empty_logs", true); });
-    byId("log-search").addEventListener("input", (e) => { logSearchQuery = e.target.value || ""; renderLogList(rawLogEntries, "live-log-box", "empty_logs", true); });
+    byId("chk-raw-logs").addEventListener("change", (e) => { showRawLogs = Boolean(e.target.checked); invalidateLog(logViews.live); });
+    byId("log-search").addEventListener("input", (e) => { logSearchQuery = e.target.value || ""; invalidateLog(logViews.live); });
     byId("audit-search").addEventListener("input", (e) => { auditSearchQuery = e.target.value || ""; renderAuditTable(); });
     byId("audit-group").addEventListener("change", (e) => { auditGroupFilter = e.target.value || ""; renderAuditTable(); });
     byId("audit-errors-only").addEventListener("change", (e) => { auditErrorsOnly = Boolean(e.target.checked); renderAuditTable(); });
-    byId("btn-copy-logs").addEventListener("click", (e) => copyText(byId("live-log-box").dataset.plainText || "", null, e.currentTarget));
-    byId("btn-clear-logs").addEventListener("click", () => { rawLogEntries = []; renderLogList(rawLogEntries, "live-log-box", "empty_logs", true); });
+    byId("btn-copy-logs").addEventListener("click", (e) => copyText(logViews.live.lines.join("\n"), null, e.currentTarget));
+    byId("btn-clear-logs").addEventListener("click", () => { rawLogEntries = []; invalidateLog(logViews.live); });
     byId("btn-refresh-audit").addEventListener("click", refreshAudit);
 
     const exportAudit = async (format) => {
@@ -1291,16 +1890,39 @@
 
     document.querySelectorAll("#tab-settings input, #tab-settings select").forEach((el) => {
       if (el.id === "cfg-autostart") return;
-      el.addEventListener("change", () => setSettingsDirty(true));
+      el.addEventListener("change", () => { clearFieldError(el); setSettingsDirty(true); });
+      // Mark dirty while typing too, so a status refresh can never overwrite the field.
+      if (el.tagName === "INPUT" && el.type !== "checkbox") {
+        el.addEventListener("input", () => { clearFieldError(el); setSettingsDirty(true); });
+      }
     });
     byId("btn-check-updates").addEventListener("click", () => checkForUpdates(false));
     byId("btn-save-settings").addEventListener("click", saveSettingsAction);
     byId("btn-open-data-dir").addEventListener("click", () => invoke("open_data_dir"));
 
+    const TAB_ORDER = ["dashboard", "auth", "setup", "logs", "settings"];
     document.addEventListener("keydown", (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      const confirmDlg = byId("confirm-dialog");
+      const scDlg = byId("shortcuts-dialog");
+      if ((confirmDlg && confirmDlg.open) || (scDlg && scDlg.open)) return;
+
+      const tag = (document.activeElement && document.activeElement.tagName) || "";
+      const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === "?" && !inField) {
+        e.preventDefault();
+        if (scDlg && typeof scDlg.showModal === "function") scDlg.showModal();
+        return;
+      }
+
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = (e.key || "").toLowerCase();
-      if (key === "s" && byId("tab-settings").classList.contains("active")) {
+      if (key.length === 1 && key >= "1" && key <= "5") {
+        e.preventDefault();
+        switchTab(TAB_ORDER[Number(key) - 1]);
+      } else if (key === "enter") {
+        e.preventDefault();
+        toggleServerAction();
+      } else if (key === "s" && byId("tab-settings").classList.contains("active")) {
         e.preventDefault();
         saveSettingsAction();
       } else if (key === "f" && byId("tab-logs").classList.contains("active")) {
@@ -1318,7 +1940,7 @@
       const payload = event.payload;
       if (!payload) return;
       if (payload.kind === "log" && payload.data) pushLiveEntry(payload.data);
-      else if (payload.kind === "status") refreshStatus();
+      else if (payload.kind === "status") scheduleRefresh();
     });
     await listen("app-log", (e) => { if (e.payload) pushLiveEntry(e.payload); });
     await listen("setup-log", (e) => { if (e.payload) pushSetupEntry(e.payload); });
@@ -1343,8 +1965,27 @@
       window.applyI18n("en");
       showToast(String(err), true);
     }
+    document.querySelectorAll(".snippet-tabs .chip").forEach((c) => {
+      c.setAttribute("role", "tab");
+      c.setAttribute("aria-selected", String(c.classList.contains("active")));
+    });
+    switchTab("dashboard");
     await refreshLogs();
-    setInterval(() => { if (state && state.http_running) refreshStatus(); }, 5000);
+
+    // Hidden / minimised to tray: stop timers and freeze CSS animations.
+    document.addEventListener("visibilitychange", () => {
+      document.body.classList.toggle("is-hidden", document.hidden);
+      if (document.hidden) {
+        stopTimers();
+        return;
+      }
+      startTimers();
+      refreshStatus();
+      scheduleLogRender(logViews.live);
+      scheduleLogRender(logViews.setup);
+    });
+    document.body.classList.toggle("is-hidden", document.hidden);
+    if (!document.hidden) startTimers();
   }
 
   document.addEventListener("DOMContentLoaded", init);

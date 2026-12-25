@@ -7,13 +7,6 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body data-server-state="stopped">
-    <div class="ambient-canvas" aria-hidden="true">
-      <div class="aurora-orb orb-a"></div>
-      <div class="aurora-orb orb-b"></div>
-      <div class="aurora-orb orb-c"></div>
-    </div>
-    <div class="grain-overlay" aria-hidden="true"></div>
-
     <div class="app-shell">
       <!-- MACHINED SIDEBAR RAIL -->
       <aside class="sidebar">
@@ -43,23 +36,30 @@
           <button class="nav-btn active" data-tab="dashboard" type="button">
             <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/></svg>
             <span data-i18n="nav_dashboard">Dashboard</span>
+            <kbd class="nav-kbd" aria-hidden="true">1</kbd>
           </button>
           <button class="nav-btn" data-tab="auth" type="button">
             <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4"/><path d="M18 5l2 2"/><path d="M15 8l2 2"/></svg>
             <span data-i18n="nav_auth">Auth &amp; Keys</span>
-            <span id="nav-keys-count" class="badge-count">0</span>
+            <span class="nav-meta">
+              <span id="nav-keys-count" class="badge-count">0</span>
+              <kbd class="nav-kbd" aria-hidden="true">2</kbd>
+            </span>
           </button>
           <button class="nav-btn" data-tab="setup" type="button">
             <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
             <span data-i18n="nav_setup">Setup Wizard</span>
+            <kbd class="nav-kbd" aria-hidden="true">3</kbd>
           </button>
           <button class="nav-btn" data-tab="logs" type="button">
             <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span data-i18n="nav_logs">Logs &amp; Audit</span>
+            <kbd class="nav-kbd" aria-hidden="true">4</kbd>
           </button>
           <button class="nav-btn" data-tab="settings" type="button">
             <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span data-i18n="nav_settings">Settings</span>
+            <kbd class="nav-kbd" aria-hidden="true">5</kbd>
           </button>
         </nav>
 
@@ -71,7 +71,7 @@
               <span id="dock-title" class="power-dock-title" data-i18n="status_stopped">Stopped</span>
               <span id="dock-sub" class="power-dock-sub mono">127.0.0.1:8000</span>
             </div>
-            <button id="btn-dock-power" class="power-dock-btn" type="button" title="Start / Stop" aria-label="Start or stop server">
+            <button id="btn-dock-power" class="power-dock-btn" type="button" data-i18n-title="aria_power" title="Start / Stop" aria-label="Start / Stop">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
             </button>
           </div>
@@ -83,7 +83,10 @@
               <button id="lang-en" class="lang-btn active" type="button">EN</button>
               <button id="lang-ru" class="lang-btn" type="button">RU</button>
             </div>
-            <button id="btn-theme-toggle" class="theme-btn" type="button" title="Toggle theme" aria-label="Toggle theme">
+            <button id="btn-shortcuts" class="theme-btn" type="button" data-i18n-title="aria_shortcuts" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts (?)">
+              <span class="shortcuts-glyph mono" aria-hidden="true">?</span>
+            </button>
+            <button id="btn-theme-toggle" class="theme-btn" type="button" data-i18n-title="aria_theme" title="Toggle theme" aria-label="Toggle theme">
               <svg id="icon-sun" class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
               <svg id="icon-moon" class="nav-svg hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             </button>
@@ -108,7 +111,7 @@
                 <button id="btn-toggle-notes" class="btn btn-ghost btn-xs hidden" type="button" data-i18n="btn_whats_new">What's New</button>
                 <button id="btn-install-update" class="btn btn-primary btn-xs hidden" type="button" data-i18n="btn_install_update">Update &amp; Restart</button>
                 <button id="btn-open-update" class="btn btn-secondary btn-xs" type="button" data-i18n="btn_open_release">GitHub</button>
-                <button id="btn-dismiss-update" class="btn btn-ghost btn-xs" type="button" aria-label="Dismiss">&times;</button>
+                <button id="btn-dismiss-update" class="btn btn-ghost btn-xs" type="button" data-i18n-title="btn_close" aria-label="Close">&times;</button>
               </div>
             </div>
             <pre id="update-notes" class="update-notes mono hidden"></pre>
@@ -117,6 +120,13 @@
               <span id="update-progress-label" class="progress-label mono"></span>
             </div>
           </div>
+        </div>
+
+        <!-- PUBLIC + NO AUTH WARNING -->
+        <div id="exposure-banner" class="exposure-banner hidden" role="alert">
+          <span class="exposure-icon" aria-hidden="true">!</span>
+          <span class="exposure-text" data-i18n="exposure_text">The server is reachable from the internet without a key. Anyone with the URL can control this PC.</span>
+          <button id="btn-exposure-fix" class="btn btn-danger btn-sm" type="button" data-i18n="btn_enable_protection">Enable protection</button>
         </div>
 
         <!-- TAB 1: DASHBOARD -->
@@ -138,10 +148,12 @@
                   <span id="pill-auth" class="meta-pill is-accent mono">Bearer</span>
                   <span id="pill-safety" class="meta-pill">Full Access</span>
                   <span id="stat-uptime-pill" class="meta-pill mono hidden">up 0s</span>
+                  <button id="btn-hero-copy-mcp" class="meta-pill is-copy hidden mono" type="button" data-i18n="btn_hero_copy_mcp">Copy /mcp</button>
+                  <button id="btn-hero-logs" class="meta-pill is-action hidden" type="button" data-i18n="btn_open_logs">Open logs &rarr;</button>
                 </div>
               </div>
               <div class="hero-actions">
-                <button id="btn-restart" class="icon-circle-btn" type="button" title="Restart" aria-label="Restart server">
+                <button id="btn-restart" class="icon-circle-btn" type="button" data-i18n-title="aria_restart" title="Restart" aria-label="Restart">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
                 </button>
                 <button id="btn-start-stop" class="cta-pill" type="button">
@@ -201,7 +213,12 @@
           <div class="bento-metrics">
             <div class="metric-bezel">
               <div class="metric-core">
-                <div class="stat-label" data-i18n="stat_server">Local Server</div>
+                <div class="stat-label">
+                  <span class="stat-label-lead">
+                    <svg class="metric-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><line x1="7" y1="7" x2="7.01" y2="7"/><line x1="7" y1="17" x2="7.01" y2="17"/></svg>
+                    <span data-i18n="stat_server">Local Server</span>
+                  </span>
+                </div>
                 <div id="stat-server-val" class="stat-value mono">127.0.0.1:8000</div>
                 <div class="stat-sub-row">
                   <span id="stat-server-sub" class="stat-pill pill-stopped" data-i18n="status_stopped">Stopped</span>
@@ -212,7 +229,12 @@
 
             <div class="metric-bezel">
               <div class="metric-core">
-                <div class="stat-label" data-i18n="stat_tunnel">Tunnel Status</div>
+                <div class="stat-label">
+                  <span class="stat-label-lead">
+                    <svg class="metric-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+                    <span data-i18n="stat_tunnel">Tunnel Status</span>
+                  </span>
+                </div>
                 <div id="stat-tunnel-val" class="stat-value" data-i18n="status_stopped">Stopped</div>
                 <div id="stat-tunnel-sub" class="stat-meta muted mono">&mdash;</div>
               </div>
@@ -221,7 +243,10 @@
             <div class="metric-bezel">
               <div class="metric-core">
                 <div class="stat-label">
-                  <span data-i18n="stat_tools">Tools</span>
+                  <span class="stat-label-lead">
+                    <svg class="metric-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                    <span data-i18n="stat_tools">Tools</span>
+                  </span>
                   <span id="stat-tools-pct" class="mono">0%</span>
                 </div>
                 <div id="stat-tools-val" class="stat-value">0 / 0</div>
@@ -232,7 +257,10 @@
             <div class="metric-bezel">
               <div class="metric-core">
                 <div class="stat-label">
-                  <span data-i18n="stat_vision">Vision Cache</span>
+                  <span class="stat-label-lead">
+                    <svg class="metric-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+                    <span data-i18n="stat_vision">Vision Cache</span>
+                  </span>
                   <span id="stat-vision-sub" class="mono">0 KB</span>
                 </div>
                 <div id="stat-vision-val" class="stat-value">0</div>
@@ -280,7 +308,6 @@
               <div class="bezel-core">
                 <div class="card-header-inline">
                   <h2 data-i18n="lbl_snippets">Client Config Studio</h2>
-                  <button id="btn-copy-snippet" class="btn btn-primary btn-xs" type="button" data-i18n="btn_copy_snippet">Copy Snippet</button>
                 </div>
 
                 <!-- Live Auth Style Switcher -->
@@ -300,7 +327,13 @@
                   <button class="chip" data-snippet="local_stdio_json" type="button" data-i18n="snip_stdio">--stdio</button>
                   <button class="chip" data-snippet="plain_text" type="button" data-i18n="snip_plain">Text</button>
                 </div>
-                <pre id="snippet-preview" class="code-box mono"></pre>
+                <div class="code-frame">
+                  <div class="code-frame-bar">
+                    <span id="snippet-frame-meta" class="code-frame-meta mono">Cursor · Bearer</span>
+                    <button id="btn-copy-snippet" class="btn btn-primary btn-xs" type="button" data-i18n="btn_copy_snippet">Copy Snippet</button>
+                  </div>
+                  <pre id="snippet-preview" class="code-box mono"></pre>
+                </div>
               </div>
             </div>
           </div>
@@ -347,12 +380,12 @@
                 </button>
               </div>
 
-              <div class="form-grid spacer-top" style="grid-template-columns: 1fr 1fr auto; align-items: end;">
+              <div class="form-grid form-grid-auth spacer-top">
                 <div class="field">
                   <label for="auth-custom-header" data-i18n="lbl_custom_header">Custom Auth Header (optional)</label>
                   <input id="auth-custom-header" class="mono" type="text" placeholder="X-Custom-Token" />
                 </div>
-                <div class="field" style="padding-bottom: 6px;">
+                <div class="field field-pad">
                   <label class="toggle-switch">
                     <input id="auth-allow-query" type="checkbox" checked />
                     <span class="toggle-track"></span>
@@ -439,6 +472,24 @@
             <div class="bezel-core">
               <h2 data-i18n="setup_step2_title">Step 2: Custom Domain Named Tunnel</h2>
               <p class="muted" data-i18n="setup_step2_desc">Opens Cloudflare login, creates the tunnel, adds DNS CNAME, and saves single-port config.yml.</p>
+              <ol class="wizard-stepper" aria-label="Setup steps">
+                <li id="wiz-step-1" class="wiz-step">
+                  <span class="wiz-step-num mono">1</span>
+                  <span class="wiz-step-label" data-i18n="wiz_step_1">Login</span>
+                </li>
+                <li id="wiz-step-2" class="wiz-step">
+                  <span class="wiz-step-num mono">2</span>
+                  <span class="wiz-step-label" data-i18n="wiz_step_2">Create tunnel</span>
+                </li>
+                <li id="wiz-step-3" class="wiz-step">
+                  <span class="wiz-step-num mono">3</span>
+                  <span class="wiz-step-label" data-i18n="wiz_step_3">DNS CNAME</span>
+                </li>
+                <li id="wiz-step-4" class="wiz-step">
+                  <span class="wiz-step-num mono">4</span>
+                  <span class="wiz-step-label" data-i18n="wiz_step_4">config.yml</span>
+                </li>
+              </ol>
               <div class="form-grid spacer-top-sm">
                 <div class="field">
                   <label for="wiz-hostname" data-i18n="lbl_hostname">Hostname</label>
@@ -481,7 +532,7 @@
               <h1 data-i18n="logs_title">Logs &amp; Tool Audit</h1>
               <p class="muted" data-i18n="logs_subtitle">Live server/tunnel events and tool invocation history from SQLite.</p>
             </div>
-            <div class="segmented" style="width: 280px;">
+            <div class="segmented seg-subtabs" role="group">
               <button id="subtab-live-btn" class="seg-btn active" type="button" data-i18n="subtab_live">Live Logs</button>
               <button id="subtab-audit-btn" class="seg-btn" type="button" data-i18n="subtab_audit">Tool Audit</button>
             </div>
@@ -497,6 +548,7 @@
                     <input id="chk-raw-logs" type="checkbox" />
                     <span data-i18n="lbl_raw_logs">Show raw cloudflared logs</span>
                   </label>
+                  <button id="btn-pause-logs" class="btn btn-ghost btn-sm" type="button" aria-pressed="false" data-i18n="btn_pause">Pause</button>
                   <button id="btn-copy-logs" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_copy">Copy</button>
                   <button id="btn-clear-logs" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_clear">Clear View</button>
                 </div>
@@ -527,10 +579,10 @@
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th data-i18n="col_time">Time</th>
-                      <th data-i18n="col_tool">Tool</th>
+                      <th class="th-sortable" data-sort="ts" data-i18n="col_time" tabindex="0" role="button">Time</th>
+                      <th class="th-sortable" data-sort="tool" data-i18n="col_tool" tabindex="0" role="button">Tool</th>
                       <th data-i18n="col_group">Group</th>
-                      <th data-i18n="col_ms">ms</th>
+                      <th class="th-sortable" data-sort="ms" data-i18n="col_ms" tabindex="0" role="button">ms</th>
                       <th data-i18n="col_status">Status</th>
                       <th data-i18n="col_summary">Summary</th>
                     </tr>
@@ -688,11 +740,47 @@
               <div id="data-dir-path" class="helper-text mono muted spacer-top-sm"></div>
             </div>
           </div>
+
+          <div id="save-bar" class="save-bar hidden" role="region" aria-live="polite">
+            <span id="save-bar-text" class="save-bar-text" data-i18n="savebar_text">You have unsaved changes</span>
+            <div class="save-bar-actions">
+              <button id="btn-discard-settings" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_discard">Discard</button>
+              <button id="btn-save-settings-bar" class="btn btn-primary btn-sm" type="button" data-i18n="btn_save">Save Settings</button>
+            </div>
+          </div>
         </section>
       </main>
     </div>
 
-    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+    <dialog id="confirm-dialog" class="dialog">
+      <form method="dialog" class="dialog-core">
+        <h2 id="confirm-title">Confirm</h2>
+        <p id="confirm-text" class="muted"></p>
+        <div class="dialog-actions">
+          <button id="confirm-cancel" class="btn btn-secondary" value="cancel">Cancel</button>
+          <button id="confirm-ok" class="btn btn-primary" value="ok">OK</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="shortcuts-dialog" class="dialog dialog-wide">
+      <form method="dialog" class="dialog-core">
+        <div class="card-header-inline">
+          <h2 data-i18n="shortcuts_title">Keyboard Shortcuts</h2>
+          <button class="btn btn-ghost btn-xs" value="close" data-i18n="btn_close">Close</button>
+        </div>
+        <div class="shortcuts-grid">
+          <div class="shortcut-row"><span data-i18n="sc_tabs">Switch tabs</span><span class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>1–5</kbd></span></div>
+          <div class="shortcut-row"><span data-i18n="sc_power">Start / Stop server</span><span class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>Enter</kbd></span></div>
+          <div class="shortcut-row"><span data-i18n="sc_save">Save settings</span><span class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>S</kbd></span></div>
+          <div class="shortcut-row"><span data-i18n="sc_search">Search logs / audit</span><span class="shortcut-keys"><kbd>Ctrl</kbd><span class="kbd-sep">+</span><kbd>F</kbd></span></div>
+          <div class="shortcut-row"><span data-i18n="sc_help">Show this guide</span><span class="shortcut-keys"><kbd>?</kbd></span></div>
+          <div class="shortcut-row"><span data-i18n="sc_close">Close dialog</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
+        </div>
+      </form>
+    </dialog>
 
     <script src="i18n.js"></script>
     <script src="app.js"></script>

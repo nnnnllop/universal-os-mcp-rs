@@ -229,7 +229,52 @@
       group_system_jobs: "Jobs & ConPTY",
       group_win_admin: "Win Admin",
       group_win_ui: "Win UI & OCR",
-      group_browser: "Browser CDP"
+      group_browser: "Browser CDP",
+      group_meta: "Meta",
+      btn_close: "Close",
+      dlg_confirm_title: "Are you sure?",
+      dlg_ok: "Confirm",
+      dlg_cancel: "Cancel",
+      hero_eyebrow_fmt: "MCP ENGINE · 127.0.0.1:{p}",
+      exposure_text: "The server is reachable from the internet without a key. Anyone with the URL can control this PC.",
+      btn_enable_protection: "Enable protection",
+      confirm_public_open: "Start a public tunnel WITHOUT authentication? Anyone who learns the URL will get full access to this computer.",
+      btn_start_anyway: "Start anyway",
+      confirm_auth_off_public: "Disable authentication while using a public tunnel? Anyone with the URL will be able to run tools on this PC.",
+      btn_disable_auth: "Disable protection",
+      savebar_text: "You have unsaved changes",
+      savebar_restart: "Unsaved changes · port / tunnel changes apply after restart",
+      btn_discard: "Discard",
+      toast_restart_needed: "Saved. Restart the server to apply port / tunnel changes.",
+      btn_restart_now: "Restart now",
+      btn_open_logs: "Open logs →",
+      aria_power: "Start / Stop server (Ctrl+Enter)",
+      aria_theme: "Switch light / dark theme",
+      aria_restart: "Restart server",
+      aria_shortcuts: "Keyboard shortcuts (?)",
+      btn_hero_copy_mcp: "Copy /mcp",
+      btn_create_first_key: "Create first key",
+      btn_clear_filter: "Clear filter",
+      btn_pause: "Pause",
+      btn_resume: "Resume",
+      btn_resume_missed: "Resume (+{n})",
+      wiz_step_1: "Login",
+      wiz_step_2: "Create tunnel",
+      wiz_step_3: "DNS CNAME",
+      wiz_step_4: "config.yml",
+      shortcuts_title: "Keyboard Shortcuts",
+      sc_tabs: "Switch tabs",
+      sc_power: "Start / Stop server",
+      sc_save: "Save settings",
+      sc_search: "Search logs / audit",
+      sc_help: "Show this guide",
+      sc_close: "Close dialog",
+      err_fix_fields: "Please fix the highlighted settings before saving.",
+      err_int_range: "Enter an integer from {min} to {max}.",
+      err_hostname: "Enter a valid domain (e.g. mcp.example.com).",
+      unit_h: "h",
+      unit_m: "m",
+      unit_s: "s"
     },
     ru: {
       nav_dashboard: "Главная",
@@ -460,7 +505,52 @@
       group_system_jobs: "Процессы / ConPTY",
       group_win_admin: "Админ Windows",
       group_win_ui: "UI и OCR",
-      group_browser: "Браузер CDP"
+      group_browser: "Браузер CDP",
+      group_meta: "Служебные",
+      btn_close: "Закрыть",
+      dlg_confirm_title: "Вы уверены?",
+      dlg_ok: "Подтвердить",
+      dlg_cancel: "Отмена",
+      hero_eyebrow_fmt: "MCP-СЕРВЕР · 127.0.0.1:{p}",
+      exposure_text: "Сервер доступен из интернета без ключа. Любой, кто знает адрес, может управлять этим ПК.",
+      btn_enable_protection: "Включить защиту",
+      confirm_public_open: "Запустить публичный туннель БЕЗ авторизации? Любой, кто узнает адрес, получит полный доступ к компьютеру.",
+      btn_start_anyway: "Всё равно запустить",
+      confirm_auth_off_public: "Отключить авторизацию при публичном туннеле? Любой, у кого есть адрес, сможет запускать инструменты на этом ПК.",
+      btn_disable_auth: "Отключить защиту",
+      savebar_text: "Есть несохранённые изменения",
+      savebar_restart: "Есть несохранённые изменения · порт и туннель применятся после перезапуска",
+      btn_discard: "Отменить",
+      toast_restart_needed: "Сохранено. Перезапустите сервер, чтобы применить порт и настройки туннеля.",
+      btn_restart_now: "Перезапустить",
+      btn_open_logs: "Открыть логи →",
+      aria_power: "Запустить / остановить сервер (Ctrl+Enter)",
+      aria_theme: "Светлая / тёмная тема",
+      aria_restart: "Перезапустить сервер",
+      aria_shortcuts: "Горячие клавиши (?)",
+      btn_hero_copy_mcp: "Копировать /mcp",
+      btn_create_first_key: "Создать первый ключ",
+      btn_clear_filter: "Сбросить фильтр",
+      btn_pause: "Пауза",
+      btn_resume: "Продолжить",
+      btn_resume_missed: "Продолжить (+{n})",
+      wiz_step_1: "Вход",
+      wiz_step_2: "Туннель",
+      wiz_step_3: "DNS CNAME",
+      wiz_step_4: "config.yml",
+      shortcuts_title: "Горячие клавиши",
+      sc_tabs: "Переключение вкладок",
+      sc_power: "Запуск / остановка",
+      sc_save: "Сохранить настройки",
+      sc_search: "Поиск в логах / аудите",
+      sc_help: "Открыть эту подсказку",
+      sc_close: "Закрыть окно",
+      err_fix_fields: "Исправьте выделенные поля перед сохранением.",
+      err_int_range: "Введите целое число от {min} до {max}.",
+      err_hostname: "Укажите корректный домен (например, mcp.example.com).",
+      unit_h: "ч",
+      unit_m: "м",
+      unit_s: "с"
     }
   };
 
@@ -487,11 +577,19 @@
     document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
       el.setAttribute("placeholder", window.t(el.getAttribute("data-i18n-placeholder")));
     });
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      const v = window.t(el.getAttribute("data-i18n-title"));
+      el.setAttribute("title", v);
+      el.setAttribute("aria-label", v);
+    });
     const enBtn = document.getElementById("lang-en");
     const ruBtn = document.getElementById("lang-ru");
     if (enBtn && ruBtn) {
-      enBtn.classList.toggle("active", window.CURRENT_LANG === "en");
-      ruBtn.classList.toggle("active", window.CURRENT_LANG === "ru");
+      const isEn = window.CURRENT_LANG === "en";
+      enBtn.classList.toggle("active", isEn);
+      ruBtn.classList.toggle("active", !isEn);
+      enBtn.setAttribute("aria-pressed", String(isEn));
+      ruBtn.setAttribute("aria-pressed", String(!isEn));
     }
   };
 })();
